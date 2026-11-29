@@ -57,4 +57,7 @@ pip install -r requirements.txt
 flask run --debug
 ```
 
+Choose English or Russian from the selector beside the message box. The choice
+is saved in your browser, and replies are text-only with speech playback disabled.
+
 

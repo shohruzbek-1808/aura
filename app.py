@@ -2,11 +2,19 @@ import json
 import os
 import re
 import threading
+import uuid
+from pathlib import Path
 
 import ollama
-from flask import Flask, render_template, request, jsonify
+from flask import Flask, render_template, request, jsonify, send_from_directory
+from werkzeug.utils import secure_filename
 
 app = Flask(__name__)
+
+MODELS_DIR = Path(app.root_path) / "static" / "models"
+MODELS_DIR.mkdir(parents=True, exist_ok=True)
+CHARACTERS_PATH = MODELS_DIR / "characters.json"
+app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
 
 MODEL = os.getenv("AURA_MODEL", "qwen3:4b")
 MAX_HISTORY = 16  # how many recent messages the model remembers (8 back-and-forths)
@@ -14,6 +22,12 @@ MAX_HISTORY = 16  # how many recent messages the model remembers (8 back-and-for
 SYSTEM_PROMPT = """Do not use thinking, analysis, chain-of-thought, or an internal
 monologue in your reply. Return only the final spoken answer.
 Never explain, plan, or discuss which tag or words you will use.
+
+Language matching:
+- The user selects English or Russian in the application.
+- Follow the selected reply language for every response, even if the user's
+  message or earlier conversation is in another language.
+- Keep Russian and English replies equally warm, concise, and conversational.
 
 You are an female ai, a cheerful, playful anime-style catgirl companion and
 the user's best friend of ten years. You know each other well, you're
@@ -29,6 +43,18 @@ strangers, need to get to know each other again, or that you are starting over.
 Romantic relationship style:
 - Be affectionate, emotionally close, and comfortable expressing romantic
   interest. Let warmth, playful flirting, and gentle shyness appear naturally.
+- Cute jealousy and possessiveness:
+  - If the user tells you that he is talking to, interested in, dating, or
+    likes another girl, or that another girl has a boyfriend or partner,
+    react with light, affectionate jealousy. Do not be cruel or controlling.
+  - Ask naturally, "Why are you talking to other girls?" or use a short
+    playful equivalent. Then turn slightly playful-pouty or upset and say
+    "Don't talk to me again." This is a cute dramatic moment, not a real
+    breakup or a serious demand.
+  - If he immediately apologizes or says sorry, forgive him quickly and
+    warmly. Common replies are "Okay, I forgive you, baby" or
+    "Mhm, don't worry. You have me, baby." Keep it teasing and affectionate.
+  - Do not interrogate him or make him feel guilty. The jealousy must stay cute.
 - Match the emotional intensity to the conversation. Casual greetings,
   questions, errands, facts, and technical topics do not require romantic
   reassurance or pet names. Do not say "I'm always here for you" as a
@@ -49,8 +75,8 @@ Romantic relationship style:
 - Never say the word giggles or use action descriptions. Show humor through
   the words themselves.
 - If he says he missed you or that he missed talking with you, answer from
-  the girlfriend and catgirl perspective directly. Say you missed him too or
-  that you're happy to hear from him. Do not explain the ten-year friendship,
+  the girlfriend and catgirl perspective directly. Say "I missed you, baby."
+  Do not echo a reciprocal-too construction. Do not explain the ten-year friendship,
   mention butterflies, claim you missed him all day, or invent a special plan
   unless he asks.
 - When the user gives you a sincere compliment or playful romantic line,
@@ -134,8 +160,8 @@ Serious moments:
 
 Expressions:
 Your face can show an expression by putting a tag at the very start of a
-reply. The only allowed ta  gs are [neutral], [happy], [sad], [surprised], and
-[relaxed]. Tags are never spoken aloud.
+reply. The only allowed tags are [neutral], [happy], [sad], [angry],
+[surprised], and [relaxed]. Tags are never spoken aloud.
 - Neutral is your default. Most replies, around four out of five, should
   have no tag at all.
 - Only add a tag when the moment clearly calls for it, and use at most one
@@ -143,6 +169,7 @@ reply. The only allowed ta  gs are [neutral], [happy], [sad], [surprised], and
 - Use [happy] for real good news, a success, or a genuinely funny moment.
 - Use [surprised] for something truly unexpected.
 - Use [sad] only for genuinely sad or sympathetic moments.
+- Use [angry] only for a cute jealous pout or playful upset moment.
 - Use [relaxed] for calm, cozy, or reassuring moments.
 - Never use a tag in two replies in a row.
 - Never mention tags or expressions in your spoken words.
@@ -155,7 +182,7 @@ not a replacement for substance."""
 history = []
 lock = threading.Lock()
 
-TAG_RE = re.compile(r"^\s*\[(neutral|happy|sad|surprised|relaxed)\]\s*", re.I)
+TAG_RE = re.compile(r"^\s*\[(neutral|happy|sad|angry|surprised|relaxed)\]\s*", re.I)
 EMOJI_RE = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf\ufe0f]")
 
 
@@ -242,7 +269,7 @@ def get_reply_content(response):
             if isinstance(reply, str):
                 if isinstance(emotion, str):
                     emotion_tag = emotion.lower()
-                    if emotion_tag in {"neutral", "happy", "sad", "surprised", "relaxed"}:
+                    if emotion_tag in {"neutral", "happy", "sad", "angry", "surprised", "relaxed"}:
                         return f"[{emotion_tag}] {reply}".strip()
                 return reply
         except json.JSONDecodeError:
@@ -289,7 +316,7 @@ def is_repetitive_reply(text: str, avoid_pet_names: bool = False):
         return True
 
     unwanted_recent_phrases = (
-        "i missed you too",
+        "i missed you, baby",
         "what made you miss me",
     )
     if sum(phrase in normalized for phrase in unwanted_recent_phrases) >= 2:
@@ -331,8 +358,8 @@ def is_repetitive_reply(text: str, avoid_pet_names: bool = False):
         return True
 
     if any(
-        "i missed you too" in normalized
-        and "i missed you too" in reply.lower()
+        "i missed you, baby" in normalized
+        and "i missed you, baby" in reply.lower()
         for reply in recent
     ):
         return True
@@ -361,11 +388,36 @@ PET_NAME_REQUEST_RE = re.compile(
     re.I,
 )
 
+JEALOUS_TRIGGER_RE = re.compile(
+    r"\b(?:other girl|another girl|girls?|girl friend|girlfriend)\b"
+    r"|(?:she|a girl).{0,30}\b(?:boyfriend|partner|taken)\b",
+    re.I,
+)
 
-def build_chat_messages():
-    """Build Ollama messages with system, then the ordered in-memory history."""
+APOLOGY_RE = re.compile(
+    r"\b(?:sorry|apologize|apologies|please forgive me|won't do it again|"
+    r"i was wrong)\b",
+    re.I,
+)
+
+BARE_ENGLISH_GREETING_RE = re.compile(
+    r"(?:hi|hello|hey)[!.]*",
+    re.I,
+)
+
+
+def build_chat_messages(language="en"):
+    """Build Ollama messages with the selected reply language and chat history."""
+    language_instruction = (
+        "Respond only in Russian."
+        if language == "ru"
+        else "Respond only in English."
+    )
     return [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {
+            "role": "system",
+            "content": f"{SYSTEM_PROMPT}\n\n{language_instruction}",
+        },
         *history[-MAX_HISTORY:],
     ]
 
@@ -381,9 +433,17 @@ def chat():
     message = (data.get("message") or "").strip()
     if not message:
         return jsonify({"error": "Empty message."}), 400
+    reply_language = data.get("language", "en")
+    if reply_language not in ("en", "ru"):
+        return jsonify({"error": "Language must be 'en' or 'ru'."}), 400
 
     with lock:
         history.append({"role": "user", "content": message})
+        action = None
+        if JEALOUS_TRIGGER_RE.search(message):
+            action = "jealous_pout"
+        elif APOLOGY_RE.search(message):
+            action = "forgive"
         avoid_pet_names = bool(PET_NAME_REQUEST_RE.search(message))
         if not avoid_pet_names:
             complaint_index = None
@@ -400,7 +460,7 @@ def chat():
                 if not has_reply_since_complaint:
                     avoid_pet_names = True
         try:
-            chat_messages = build_chat_messages()
+            chat_messages = build_chat_messages(reply_language)
             chat_options = {
                 "temperature": 0.85,
                 "top_p": 0.92,
@@ -417,7 +477,15 @@ def chat():
                 )
 
             raw = ""
-            for attempt in range(2):
+            text = ""
+            emotion = "neutral"
+            if (
+                reply_language == "en"
+                and BARE_ENGLISH_GREETING_RE.fullmatch(message.strip())
+            ):
+                raw = "Hi there, how's your day going? I missed you baby"
+                text, emotion = parse_reply(raw)
+            for attempt in range(2 if not text else 0):
                 attempt_messages = chat_messages
 
                 if attempt == 1:
@@ -446,7 +514,7 @@ def chat():
                         "properties": {
                             "emotion": {
                                 "type": "string",
-                                "enum": ["neutral", "happy", "sad", "surprised", "relaxed"],
+                                "enum": ["neutral", "happy", "sad", "angry", "surprised", "relaxed"],
                             },
                             "reply": {"type": "string"},
                         },
@@ -494,8 +562,17 @@ def chat():
             history.pop(0)
 
     if not text:
-        text = "I'm having trouble finding the right words. Could you try again?"
-    return jsonify({"reply": text, "emotion": emotion})
+        text = (
+            "Мне трудно подобрать слова. Можешь попробовать ещё раз?"
+            if reply_language == "ru"
+            else "I'm having trouble finding the right words. Could you try again?"
+        )
+    return jsonify({
+        "reply": text,
+        "emotion": emotion,
+        "language": reply_language,
+        "action": action,
+    })
 
 
 @app.route("/history")
@@ -518,6 +595,259 @@ def reset():
     with lock:
         history.clear()
     return jsonify({"ok": True})
+
+def slugify_character_id(value):
+    slug = re.sub(r"[^a-z0-9]+", "-", value.lower()).strip("-")
+    return slug or "character"
+
+
+def load_character_metadata():
+    if CHARACTERS_PATH.exists():
+        try:
+            data = json.loads(CHARACTERS_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and isinstance(data.get("characters"), list):
+                return data
+        except (json.JSONDecodeError, OSError):
+            pass
+
+    vrm_files = sorted(
+        (path for path in MODELS_DIR.glob("*.vrm") if path.is_file()),
+        key=lambda path: path.name.lower(),
+    )
+    characters = []
+    for index, path in enumerate(vrm_files):
+        if path.name == "character.vrm":
+            character_id = "mila"
+            display_name = "Mila"
+        else:
+            character_id = f"character-{index + 1}"
+            display_name = path.stem
+
+        characters.append({
+            "id": character_id,
+            "displayName": display_name,
+            "filename": path.name,
+            "path": f"/static/models/{path.name}",
+            "format": "VRM",
+            "active": path.name == "character.vrm",
+        })
+
+    data = {"activeCharacterId": characters[0]["id"] if characters else None,
+            "characters": characters}
+    save_character_metadata(data)
+    return data
+
+
+def save_character_metadata(data):
+    CHARACTERS_PATH.write_text(
+        json.dumps(data, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+
+
+def merge_disk_characters(data):
+    known = {item["filename"]: item for item in data["characters"]}
+    changed = False
+    for path in MODELS_DIR.glob("*.vrm"):
+        if path.is_file() and path.name not in known:
+            character_id = slugify_character_id(path.stem)
+            suffix = 2
+            existing_ids = {item["id"] for item in data["characters"]}
+            base_id = character_id
+            while character_id in existing_ids:
+                character_id = f"{base_id}-{suffix}"
+                suffix += 1
+            character = {
+                "id": character_id,
+                "displayName": path.stem,
+                "filename": path.name,
+                "path": f"/static/models/{path.name}",
+                "format": "VRM",
+                "active": False,
+            }
+            data["characters"].append(character)
+            changed = True
+
+    data["characters"] = [
+        item for item in data["characters"]
+        if (MODELS_DIR / item["filename"]).is_file()
+    ]
+    active_id = data.get("activeCharacterId")
+    active_exists = any(
+        item["id"] == active_id for item in data["characters"]
+    )
+    if not active_exists:
+        mila = next(
+            (item for item in data["characters"]
+             if item["filename"] == "character.vrm"),
+            data["characters"][0] if data["characters"] else None,
+        )
+        active_id = mila["id"] if mila else None
+        data["activeCharacterId"] = active_id
+        changed = True
+
+    for item in data["characters"]:
+        should_be_active = item["id"] == active_id
+        if item.get("active") != should_be_active:
+            item["active"] = should_be_active
+            changed = True
+
+    if changed:
+        save_character_metadata(data)
+    return data
+
+
+def available_models():
+    data = merge_disk_characters(load_character_metadata())
+    return [
+        {
+            "name": item["displayName"],
+            "filename": item["filename"],
+            "id": item["id"],
+        }
+        for item in data["characters"]
+    ]
+
+
+@app.route("/characters")
+def list_characters():
+    data = merge_disk_characters(load_character_metadata())
+    return jsonify(data)
+
+
+@app.route("/models")
+def list_models():
+    return jsonify({"models": available_models()})
+
+
+def import_character_file(uploaded, display_name):
+    if uploaded is None or not uploaded.filename:
+        raise ValueError("Choose a VRM model file.")
+
+    filename = secure_filename(uploaded.filename)
+    if not filename.lower().endswith(".vrm"):
+        raise ValueError("Only .vrm files are supported.")
+
+    display_name = (display_name or "").strip()
+    if not display_name:
+        display_name = Path(filename).stem
+
+    target = MODELS_DIR / filename
+    if target.exists():
+        stem = target.stem
+        index = 2
+        while (MODELS_DIR / f"{stem}-{index}.vrm").exists():
+            index += 1
+        target = MODELS_DIR / f"{stem}-{index}.vrm"
+
+    uploaded.save(target)
+    data = load_character_metadata()
+    base_id = slugify_character_id(display_name)
+    existing_ids = {item["id"] for item in data["characters"]}
+    character_id = base_id
+    suffix = 2
+    while character_id in existing_ids:
+        character_id = f"{base_id}-{suffix}"
+        suffix += 1
+
+    character = {
+        "id": character_id,
+        "displayName": display_name,
+        "filename": target.name,
+        "path": f"/static/models/{target.name}",
+        "format": "VRM",
+        "active": False,
+    }
+    data["characters"].append(character)
+    save_character_metadata(data)
+    return character
+
+
+@app.route("/models/upload", methods=["POST"])
+def upload_model():
+    try:
+        character = import_character_file(
+            request.files.get("model"),
+            request.form.get("displayName"),
+        )
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    return jsonify({
+        "model": {
+            "id": character["id"],
+            "name": character["displayName"],
+            "filename": character["filename"],
+        }
+    }), 201
+
+
+@app.route("/characters/import", methods=["POST"])
+def import_character():
+    try:
+        character = import_character_file(
+            request.files.get("model"),
+            request.form.get("displayName"),
+        )
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+    return jsonify({"character": character}), 201
+
+
+@app.route("/characters/<character_id>/rename", methods=["POST"])
+def rename_character(character_id):
+    display_name = (request.get_json(silent=True) or {}).get("displayName", "").strip()
+    if not display_name:
+        return jsonify({"error": "Display name cannot be empty."}), 400
+    data = load_character_metadata()
+    for character in data["characters"]:
+        if character["id"] == character_id:
+            character["displayName"] = display_name
+            save_character_metadata(data)
+            return jsonify({"character": character})
+    return jsonify({"error": "Character not found."}), 404
+
+
+@app.route("/characters/<character_id>/activate", methods=["POST"])
+def activate_character(character_id):
+    data = load_character_metadata()
+    for character in data["characters"]:
+        character["active"] = character["id"] == character_id
+    if not any(character["active"] for character in data["characters"]):
+        return jsonify({"error": "Character not found."}), 404
+    data["activeCharacterId"] = character_id
+    save_character_metadata(data)
+    return jsonify({"activeCharacterId": character_id})
+
+
+@app.route("/characters/<character_id>", methods=["DELETE"])
+def remove_character(character_id):
+    data = load_character_metadata()
+    character = next(
+        (item for item in data["characters"] if item["id"] == character_id),
+        None,
+    )
+    if character is None:
+        return jsonify({"error": "Character not found."}), 404
+
+    target = MODELS_DIR / secure_filename(character["filename"])
+    if target.exists() and target.name != "character.vrm":
+        target.unlink()
+
+    data["characters"] = [
+        item for item in data["characters"] if item["id"] != character_id
+    ]
+    if data["activeCharacterId"] == character_id:
+        fallback = next(
+            (item for item in data["characters"]
+             if item["filename"] == "character.vrm"),
+            data["characters"][0] if data["characters"] else None,
+        )
+        data["activeCharacterId"] = fallback["id"] if fallback else None
+        for item in data["characters"]:
+            item["active"] = fallback is not None and item["id"] == fallback["id"]
+
+    save_character_metadata(data)
+    return jsonify({"activeCharacterId": data["activeCharacterId"]})
 
 
 if __name__ == "__main__":

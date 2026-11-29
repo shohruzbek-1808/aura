@@ -1,0 +1,21 @@
+{
+  "activeCharacterId": "character-1",
+  "characters": [
+    {
+      "id": "character-1",
+      "displayName": "my BCH",
+      "filename": "22NU4HV7TY56UFI00Y1XTKRLE.vrm",
+      "path": "/static/models/22NU4HV7TY56UFI00Y1XTKRLE.vrm",
+      "format": "VRM",
+      "active": true
+    },
+    {
+      "id": "mila",
+      "displayName": "Mila",
+      "filename": "character.vrm",
+      "path": "/static/models/character.vrm",
+      "format": "VRM",
+      "active": false
+    }
+  ]
+}

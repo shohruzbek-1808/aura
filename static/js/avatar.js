@@ -8,6 +8,10 @@ const MODEL_FILE = box.dataset.model; // set in index.html with url_for(...)
 const CHAT_URL = box.dataset.chatUrl; // Flask /chat route
 const HISTORY_URL = box.dataset.historyUrl; // Flask /history route
 const RESET_URL = box.dataset.resetUrl; // Flask /reset route
+const MODELS_URL = box.dataset.modelsUrl;
+const UPLOAD_URL = box.dataset.uploadUrl;
+const CHARACTERS_URL = box.dataset.charactersUrl;
+const IMPORT_URL = box.dataset.importUrl;
 const isMobileDevice = window.matchMedia(
     "(max-width: 800px), (pointer: coarse)",
 ).matches;
@@ -26,11 +30,16 @@ const EMOTIONS = ["neutral", "happy", "sad", "angry", "surprised", "relaxed"];
 // Your custom looks. Any emotion NOT listed here uses the normal one (value 1).
 // Add more lines to make your own, e.g.  worried: { sad: 0.4, surprised: 0.3 }
 const PRESETS = {
-    sad: { sad: 0.6, ih: 1 },
+    happy: { happy: 0.58, relaxed: 0.18 },
+    sad: { sad: 0.48, ih: 0.12 },
+    angry: { angry: 0.5, sad: 0.1 },
+    surprised: { surprised: 0.55 },
+    relaxed: { relaxed: 0.32 },
 };
 
 // Every expression that an emotion is allowed to touch (all get cleared first)
 const FACE_KEYS = [...EMOTIONS, "aa", "ih", "ou", "ee", "oh"];
+const target = {};
 
 // ================== SCENE SETUP ==================
 const clock = new THREE.Clock();
@@ -39,13 +48,14 @@ const renderer = isMobileDevice
     ? null
     : new THREE.WebGLRenderer({ antialias: true, alpha: true });
 if (renderer) {
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1));
     box.appendChild(renderer.domElement);
 }
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 20);
-camera.position.set(0, 1.35, 0.7); // camera position: change to zoom in/out
+camera.zoom = 1.3;
+camera.position.set(0, 1.35, 0.7); // close-up character framing
 camera.lookAt(0, 1.3, 0);
 
 const gazeTarget = new THREE.Object3D();
@@ -61,7 +71,7 @@ light.position.set(1, 1, 1);
 scene.add(light);
 scene.add(new THREE.AmbientLight(0xff0000, 0.6));
 
-const EXTRA = 3; // canvas is 3x the div's size. Bigger = more room to overflow
+const EXTRA = 3; // canvas is larger than the visible frame to preserve close-up framing
 
 function resize() {
     if (!renderer) return;
@@ -77,43 +87,144 @@ function resize() {
     );
     camera.updateProjectionMatrix();
 }
-new ResizeObserver(resize).observe(box);
+new ResizeObserver(resizeAvatar).observe(box);
+window.addEventListener("resize", resizeAvatar);
 resize();
 
-// ================== LOAD THE MODEL ==================
+// ================== SHARED ANIMATION STATE ==================
+// Declare these before model loading; the first load may reset animations
+// immediately, before the rest of the page script is reached.
 let vrm = null;
+let modelLoadId = 0;
+let activeModelFilename = "character.vrm";
+let talking = false;
+let mouthTimer = 0;
+let visualTalkTimer = null;
+let emotionTimer = null;
+let activeAnim = null;
+let useNativeArmPose = false;
+let blinkTimer = null;
+let gazeFocus = { x: 0, y: 0 };
+let gazeShift = { x: 0, y: 0 };
+let gazeShiftTarget = { x: 0, y: 0 };
+let gazeShiftEndAt = 0;
+let nextGazeShiftAt = 5 + Math.random() * 4;
+let idleLean = 0;
+let idleLeanTarget = 0;
+let idleLeanEndAt = 0;
+let nextIdleLeanAt = 7 + Math.random() * 6;
+let nextIdleFaceAt = 12 + Math.random() * 8;
+let idleFaceEndAt = 0;
+let idleFaceActive = false;
+let pointerSamples = [];
+let pointerFatigueTriggered = false;
+let pointerFatigueResetTimer = null;
+let pointerFatigueWarningCount = 0;
 
 const loader = new GLTFLoader();
 loader.register((parser) => new VRMLoaderPlugin(parser));
 
-if (!isMobileDevice) {
+function loadVrmModel(modelUrl, modelFilename = "") {
+    if (isMobileDevice) return;
+    const loadId = ++modelLoadId;
+    stopAvatarAnimations();
+
     loader.load(
-        MODEL_FILE,
+        modelUrl,
         (gltf) => {
+            if (loadId !== modelLoadId) {
+                VRMUtils.deepDispose(gltf.scene);
+                return;
+            }
+            if (vrm) {
+                scene.remove(vrm.scene);
+                VRMUtils.deepDispose(vrm.scene);
+            }
+
             vrm = gltf.userData.vrm;
+            activeModelFilename = modelFilename;
             VRMUtils.rotateVRM0(vrm);
-            vrm.scene.traverse((o) => (o.frustumCulled = false));
+            const isLegacyVrm = Boolean(gltf.parser.json.extensions?.VRM);
+            useNativeArmPose = isLegacyVrm;
+            vrm.scene.traverse((object) => (object.frustumCulled = false));
             scene.add(vrm.scene);
-            vrm.scene.rotation.y = THREE.MathUtils.degToRad(-10);
+            vrm.scene.rotation.y += THREE.MathUtils.degToRad(-10);
             if (vrm.lookAt) vrm.lookAt.target = gazeTarget;
 
-            setTimeout(() => {
-                box.style.opacity = 1;
-                box.style.right = "0";
-            }, 1000);
-            setTimeout(waveHello, 1500);
+            box.style.opacity = 1;
+            box.style.right = "0";
+            box.style.top = "0";
+            resetFace();
+            stopAvatarAnimations();
+            applyRestPose();
+            positionModelCamera();
+            gazeFocus.x = 0;
+            gazeFocus.y = 0;
+            gazeShift.x = 0;
+            gazeShift.y = 0;
+            gazeShiftTarget.x = 0;
+            gazeShiftTarget.y = 0;
+            gazeShiftEndAt = 0;
+            nextGazeShiftAt = clock.elapsedTime + 5 + Math.random() * 4;
+            idleLean = 0;
+            idleLeanTarget = 0;
+            idleLeanEndAt = 0;
+            nextIdleLeanAt = clock.elapsedTime + 7 + Math.random() * 6;
+            idleFaceEndAt = 0;
+            idleFaceActive = false;
+            nextIdleFaceAt = clock.elapsedTime + 12 + Math.random() * 8;
+            nextBlink = clock.elapsedTime + 3.2 + Math.random() * 3;
+            setGazeTarget(0, 0);
+            gazeTarget.position.copy(desiredGazePosition);
+            showEmotion("neutral");
         },
         undefined,
-        (err) => console.error("Could not load model from " + MODEL_FILE, err),
+        (err) => {
+            console.error("Could not load VRM model from " + modelUrl, err);
+            addMessage("ai", "I couldn't load that VRM model.", "error");
+        },
     );
+}
+
+if (!isMobileDevice) {
+    loadVrmModel(MODEL_FILE, "character.vrm");
+}
+
+function resizeAvatar() {
+    resize();
+    if (vrm) positionModelCamera();
+}
+
+function positionModelCamera() {
+    camera.position.set(0, 1.35, 0.7);
+    camera.lookAt(0, 1.3, 0);
+
+    if (!vrm) return;
+
+    vrm.scene.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(vrm.scene);
+    if (bounds.isEmpty()) return;
+
+    const size = bounds.getSize(new THREE.Vector3());
+    const center = bounds.getCenter(new THREE.Vector3());
+    const targetY = bounds.min.y + size.y * 0.89;
+    const cameraPadding = 1.03;
+    const framingHeight = size.y * 0.32;
+    const halfFov = Math.atan(
+        Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / EXTRA,
+    );
+    const distance =
+        (framingHeight / (2 * Math.tan(halfFov))) * cameraPadding;
+    const targetX = center.x;
+
+    camera.position.set(targetX, targetY, center.z + distance);
+    camera.lookAt(targetX, targetY, center.z);
 }
 
 // ================== FACE CONTROL FUNCTIONS ==================
 
 // "target" = where each expression should be (0 to 1).
 // Every frame the face glides toward these values, so changes look smooth.
-const target = {};
-
 // Set one expression. Example: setExpression('happy', 1)
 function setExpression(name, value = 1) {
     target[name] = value;
@@ -122,12 +233,10 @@ function setExpression(name, value = 1) {
 // Clear every face expression, then apply the chosen look.
 // Uses your PRESETS if one exists, otherwise just turns that emotion fully on.
 function showEmotion(name) {
-    if (name === "happy") {
-        name = "relaxed"; // happy is too extreme for a normal conversation
-    }
     FACE_KEYS.forEach((e) => (target[e] = 0));
     const look = PRESETS[name] || { [name]: 1 };
     Object.assign(target, look);
+    idleFaceActive = false;
     setProjectMood(name);
 }
 
@@ -153,8 +262,149 @@ function flashEmotion(name, ms = 1500) {
     setTimeout(() => showEmotion("neutral"), ms);
 }
 
+function playJealousTurnaway(seconds = 2.8) {
+    stopTalking();
+    showEmotion("angry");
+    look("right");
+    target.blink = 1;
+
+    playAnimation(
+        seconds,
+        (w, t) => {
+            const head = bone("head");
+            if (head) {
+                head.rotation.z = mix(0, -0.14, w);
+                head.rotation.y = mix(0, 0.12, w);
+                head.rotation.x = mix(0, 0.015, w);
+            }
+            const chest = bone("chest");
+            if (chest) chest.rotation.z = mix(0, -0.025, w);
+        },
+        () => {
+            target.blink = 0;
+            look("center");
+            showEmotion("sad");
+        },
+    );
+}
+
+function playForgiveness(seconds = 2.2) {
+    stopTalking();
+    look("center");
+    showEmotion("relaxed");
+
+    playAnimation(
+        seconds,
+        (w, t) => {
+            const head = bone("head");
+            if (head) {
+                head.rotation.z = mix(0, Math.sin(t * 3) * 0.025, w);
+                head.rotation.x = mix(0, -0.018, w);
+            }
+            const chest = bone("chest");
+            if (chest) chest.rotation.z = mix(0, 0.02 * Math.sin(t * 2), w);
+        },
+        () => showEmotion("relaxed"),
+    );
+}
+
+function playConversationReaction(emotion) {
+    const reactions = {
+        happy: { tilt: -0.035, nod: 0.025 },
+        relaxed: { tilt: -0.025, nod: 0.018 },
+        sad: { tilt: 0.03, nod: 0.012 },
+        surprised: { tilt: -0.025, nod: -0.01 },
+    };
+    const reaction = reactions[emotion];
+    if (!reaction || Math.random() > 0.65) return;
+
+    playAnimation(
+        1.5,
+        (w, t) => {
+            const head = bone("head");
+            if (head) {
+                const gesture = Math.sin((t / 1.5) * Math.PI);
+                head.rotation.z += reaction.tilt * gesture * w;
+                head.rotation.x += reaction.nod * gesture * w;
+            }
+            const chest = bone("chest");
+            if (chest) chest.rotation.x += Math.sin(t * 2) * 0.003 * w;
+        },
+        () => {},
+    );
+}
+
+const POINTER_FATIGUE_WINDOW_MS = 2600;
+const POINTER_FATIGUE_MIN_DURATION_MS = 2000;
+
+function isNearAvatarFace(event) {
+    const avatarBounds = box.getBoundingClientRect();
+    const faceLeft = avatarBounds.left + avatarBounds.width * 0.18;
+    const faceRight = avatarBounds.left + avatarBounds.width * 0.82;
+    const faceTop = avatarBounds.top;
+    const faceBottom = avatarBounds.top + avatarBounds.height * 0.58;
+
+    return (
+        event.clientX >= faceLeft &&
+        event.clientX <= faceRight &&
+        event.clientY >= faceTop &&
+        event.clientY <= faceBottom
+    );
+}
+
+function playPointerFatigue(seconds = 3.8) {
+    if (
+        pointerFatigueTriggered ||
+        pointerFatigueWarningCount >= 3
+    ) return;
+
+    pointerFatigueTriggered = true;
+    pointerFatigueWarningCount++;
+
+    const warningTexts = [
+        "Honey, if you keep doing this, my eyes will be tired.",
+        "Can you please stop that?",
+        "Okay, you won. Happy now?",
+    ];
+    const warningText = warningTexts[pointerFatigueWarningCount - 1];
+
+    stopTalking();
+    showEmotion("angry");
+    look("center");
+    addMessage(
+        "ai",
+        warningText,
+    );
+
+    playAnimation(
+        seconds,
+        (w, t) => {
+            const head = bone("head");
+            if (head) {
+                head.rotation.z = mix(0, -0.09, w);
+                head.rotation.x = mix(0, 0.02, w);
+            }
+
+            target.blink = t > 0.35 && t < 1.05 ? 1 : 0;
+            if (t > 1.25 && t < 2.3) {
+                target.blink = Math.sin(t * 8) > 0.55 ? 1 : 0;
+            }
+        },
+        () => {
+            target.blink = 0;
+            look("center");
+            showEmotion("neutral");
+            pointerSamples = [];
+            if (pointerFatigueWarningCount < 3) {
+                pointerFatigueResetTimer = setTimeout(() => {
+                    pointerFatigueTriggered = false;
+                }, 10000);
+            }
+        },
+    );
+}
+
 // ---------- Talking (mouth moves open/closed) ----------
-let talking = false;
 function startTalking() {
     talking = true;
     mouthTimer = 0;
@@ -166,10 +416,14 @@ function stopTalking() {
 }
 
 // ---------- Blinking (automatic) ----------
-let nextBlink = 2;
+let nextBlink = 3.2 + Math.random() * 3;
 function blinkNow() {
+    clearTimeout(blinkTimer);
     target.blink = 1;
-    setTimeout(() => (target.blink = 0), 120);
+    blinkTimer = setTimeout(() => {
+        target.blink = 0;
+        blinkTimer = null;
+    }, 130 + Math.random() * 35);
 }
 
 // ---------- Looking around ----------
@@ -182,7 +436,12 @@ function look(direction) {
         center: [0, 0],
     };
     const [x, y] = directions[direction] || directions.center;
-    setGazeTarget(x, y);
+    gazeFocus.x = x;
+    gazeFocus.y = y;
+    pointerHeadTarget.x = -y * 0.02;
+    pointerHeadTarget.y = x * 0.04;
+    pointerHeadTarget.z = -x * 0.025;
+    setGazeTarget(x + gazeShift.x, y + gazeShift.y);
 }
 
 function setGazeTarget(x, y) {
@@ -193,18 +452,108 @@ function setGazeTarget(x, y) {
         .addScaledVector(gazeDirection, 0.45);
 }
 
+function updateIdleGaze(t, dt) {
+    if (t >= nextGazeShiftAt && gazeShiftEndAt === 0) {
+        gazeShiftTarget.x = (Math.random() - 0.5) * 0.2;
+        gazeShiftTarget.y = (Math.random() - 0.5) * 0.12;
+        gazeShiftEndAt = t + 0.7 + Math.random() * 0.8;
+    } else if (gazeShiftEndAt > 0 && t >= gazeShiftEndAt) {
+        gazeShiftTarget.x = 0;
+        gazeShiftTarget.y = 0;
+        gazeShiftEndAt = 0;
+        nextGazeShiftAt = t + 4 + Math.random() * 6;
+    }
+
+    const blend = Math.min(1, dt * 1.4);
+    gazeShift.x += (gazeShiftTarget.x - gazeShift.x) * blend;
+    gazeShift.y += (gazeShiftTarget.y - gazeShift.y) * blend;
+    setGazeTarget(gazeFocus.x + gazeShift.x, gazeFocus.y + gazeShift.y);
+}
+
+function updateIdleExpression(t) {
+    if (talking || projectMoodRow.dataset.mood !== "neutral") {
+        if (idleFaceActive) {
+            target.relaxed = 0;
+            idleFaceActive = false;
+        }
+        idleFaceEndAt = 0;
+        nextIdleFaceAt = t + 12 + Math.random() * 8;
+        return;
+    }
+
+    if (idleFaceEndAt > 0 && t >= idleFaceEndAt) {
+        target.relaxed = 0;
+        idleFaceActive = false;
+        idleFaceEndAt = 0;
+        nextIdleFaceAt = t + 12 + Math.random() * 10;
+    } else if (idleFaceEndAt === 0 && t >= nextIdleFaceAt) {
+        target.relaxed = 0.08;
+        idleFaceActive = true;
+        idleFaceEndAt = t + 1.4 + Math.random() * 1.2;
+    }
+}
+
 function lookAtPointer(event) {
     if (!renderer) return;
     const bounds = renderer.domElement.getBoundingClientRect();
     const x = ((event.clientX - bounds.left) / bounds.width) * 2 - 1;
     const y = 1 - ((event.clientY - bounds.top) / bounds.height) * 2;
-    setGazeTarget(x, y);
-
     const horizontal = THREE.MathUtils.clamp(x, -1, 1);
     const vertical = THREE.MathUtils.clamp(y, -1, 1);
-    pointerHeadTarget.x = -vertical * 0.035;
-    pointerHeadTarget.y = horizontal * 0.075;
-    pointerHeadTarget.z = -horizontal * 0.055;
+    gazeFocus.x = horizontal;
+    gazeFocus.y = vertical;
+    setGazeTarget(horizontal + gazeShift.x, vertical + gazeShift.y);
+
+    pointerHeadTarget.x = -vertical * 0.022;
+    pointerHeadTarget.y = horizontal * 0.045;
+    pointerHeadTarget.z = -horizontal * 0.028;
+
+    const now = performance.now();
+    pointerSamples = pointerSamples.filter(
+        (sample) => now - sample.time <= POINTER_FATIGUE_WINDOW_MS,
+    );
+    const previous = pointerSamples[pointerSamples.length - 1];
+    pointerSamples.push({
+        x: event.clientX,
+        y: event.clientY,
+        gazeX: horizontal,
+        gazeY: vertical,
+        time: now,
+    });
+
+    if (previous) {
+        const distance = Math.hypot(
+            event.clientX - previous.x,
+            event.clientY - previous.y,
+        );
+        const gazeDistance = Math.hypot(
+            horizontal - previous.gazeX,
+            vertical - previous.gazeY,
+        );
+        pointerSamples[pointerSamples.length - 1].distance =
+            (previous.distance || 0) + distance;
+        pointerSamples[pointerSamples.length - 1].gazeDistance =
+            (previous.gazeDistance || 0) + gazeDistance;
+    }
+
+    const latest = pointerSamples[pointerSamples.length - 1];
+    const elapsed =
+        pointerSamples.length > 1
+            ? latest.time - pointerSamples[0].time
+            : POINTER_FATIGUE_WINDOW_MS;
+    const isFastAroundEyes =
+        isNearAvatarFace(event) &&
+        pointerSamples.length >= 18 &&
+        elapsed >= POINTER_FATIGUE_MIN_DURATION_MS &&
+        elapsed <= POINTER_FATIGUE_WINDOW_MS &&
+        (latest.distance >= 1800 || latest.gazeDistance >= 2.8);
+
+    if (
+        isFastAroundEyes &&
+        !pointerFatigueTriggered
+    ) {
+        playPointerFatigue();
+    }
 }
 
 window.addEventListener("pointermove", lookAtPointer);
@@ -223,23 +572,36 @@ const BONES = [
     "hips",
     "spine",
     "chest",
+    "upperChest",
     "neck",
     "head",
+    "leftShoulder",
     "leftUpperArm",
     "leftLowerArm",
     "leftHand",
+    "rightShoulder",
     "rightUpperArm",
     "rightLowerArm",
     "rightHand",
 ];
 
-const bone = (name) => vrm.humanoid.getNormalizedBoneNode(name);
+const bone = (name) =>
+    vrm?.humanoid?.getNormalizedBoneNode(name) || null;
 
 // Put every bone back to the rest pose (done every frame before an animation runs)
 function applyRestPose() {
     BONES.forEach((name) => {
         const b = bone(name);
         if (!b) return;
+        if (useNativeArmPose &&
+            (name === "leftUpperArm" || name === "rightUpperArm")) {
+            b.rotation.set(
+                0,
+                0,
+                name === "leftUpperArm" ? 1.2 : -1.2,
+            );
+            return;
+        }
         const r = REST[name] || {};
         b.rotation.set(r.x || 0, r.y || 0, r.z || 0);
     });
@@ -253,41 +615,90 @@ const mix = (rest, pose, w) => rest + (pose - rest) * w;
 //   update(w, t) = your function, called every frame
 //       w = strength 0..1 (fades in at the start, fades out at the end)
 //       t = seconds since the animation started
-let activeAnim = null;
 function playAnimation(duration, update, onEnd) {
     activeAnim = { duration, update, onEnd, start: clock.elapsedTime };
 }
 
-// Called every frame from the loop
-function runAnimation() {
-    applyRestPose();
-    if (!activeAnim) {
-        if (!talking) {
-            const b = bone("chest");
-            if (b) b.rotation.x = Math.sin(clock.elapsedTime * 1.2) * 0.008;
-            const head = bone("head");
-            if (head) {
-                head.rotation.z = Math.sin(clock.elapsedTime * 0.35) * 0.012;
-                head.rotation.x = Math.sin(clock.elapsedTime * 0.6) * 0.006;
-            }
-        } else {
-            const b = bone("chest");
-            if (b) b.rotation.x = Math.sin(clock.elapsedTime * 2.2) * 0.018;
-            const head = bone("head");
-            if (head) {
-                head.rotation.z = Math.sin(clock.elapsedTime * 1.1) * 0.025;
-                head.rotation.x = Math.sin(clock.elapsedTime * 1.7) * 0.012;
-            }
-        }
-        return;
+function stopAvatarAnimations() {
+    activeAnim = null;
+    talking = false;
+    mouthTimer = 0;
+    clearTimeout(blinkTimer);
+    blinkTimer = null;
+    target.blink = 0;
+    if (typeof visualTalkTimer !== "undefined") {
+        clearTimeout(visualTalkTimer);
+        visualTalkTimer = null;
+    }
+    if (typeof emotionTimer !== "undefined") {
+        clearTimeout(emotionTimer);
+        emotionTimer = null;
+    }
+    if (typeof pointerFatigueResetTimer !== "undefined") {
+        clearTimeout(pointerFatigueResetTimer);
+    }
+    pointerHeadTarget.x = 0;
+    pointerHeadTarget.y = 0;
+    pointerHeadTarget.z = 0;
+    pointerHeadOffset.x = 0;
+    pointerHeadOffset.y = 0;
+    pointerHeadOffset.z = 0;
+    if (vrm) {
+        applyRestPose();
+        setGazeTarget(0, 0);
+    }
+}
+
+function applyIdleMotion(t, dt) {
+    if (t >= nextIdleLeanAt && idleLeanEndAt === 0) {
+        idleLeanTarget = (Math.random() - 0.5) * 2;
+        idleLeanEndAt = t + 1.8 + Math.random() * 1.7;
+    } else if (idleLeanEndAt > 0 && t >= idleLeanEndAt) {
+        idleLeanTarget = 0;
+        idleLeanEndAt = 0;
+        nextIdleLeanAt = t + 5 + Math.random() * 8;
     }
 
-    const t = clock.elapsedTime - activeAnim.start;
-    const FADE = 0.5; // seconds to ease in/out
-    const w = Math.min(1, t / FADE, (activeAnim.duration - t) / FADE);
-    activeAnim.update(Math.max(0, w), t);
+    idleLean += (idleLeanTarget - idleLean) * Math.min(1, dt * 0.55);
+    const breath = Math.sin(t * 1.15) * (talking ? 0.014 : 0.011);
 
-    if (t >= activeAnim.duration) {
+    const chest = bone("chest");
+    if (chest) chest.rotation.x += breath;
+    const upperChest = bone("upperChest");
+    if (upperChest) upperChest.rotation.x += breath * 0.55;
+
+    const leftShoulder = bone("leftShoulder");
+    if (leftShoulder) leftShoulder.rotation.x += Math.sin(t * 1.15 + 0.2) * 0.006;
+    const rightShoulder = bone("rightShoulder");
+    if (rightShoulder) rightShoulder.rotation.x += Math.sin(t * 1.15 + 0.2) * 0.006;
+
+    const spine = bone("spine");
+    if (spine) spine.rotation.z += idleLean * 0.012;
+    const head = bone("head");
+    if (head) {
+        head.rotation.z += Math.sin(t * 0.42) * 0.009 + idleLean * 0.01;
+        head.rotation.x += Math.sin(t * 0.31 + 1) * 0.006;
+    }
+}
+
+// Called every frame from the loop
+function runAnimation(dt) {
+    applyRestPose();
+    const t = clock.elapsedTime;
+    applyIdleMotion(t, dt);
+
+    if (!activeAnim) return;
+
+    const animationTime = t - activeAnim.start;
+    const FADE = 0.5; // seconds to ease in/out
+    const w = Math.min(
+        1,
+        animationTime / FADE,
+        (activeAnim.duration - animationTime) / FADE,
+    );
+    activeAnim.update(Math.max(0, w), animationTime);
+
+    if (animationTime >= activeAnim.duration) {
         const done = activeAnim.onEnd;
         activeAnim = null;
         if (done) done();
@@ -322,6 +733,7 @@ window.avatar = {
     showEmotion,
     flashEmotion,
     resetFace,
+    loadVrmModel,
     startTalking,
     stopTalking,
     speak,
@@ -330,6 +742,9 @@ window.avatar = {
     resetChat,
     blinkNow,
     look,
+    playJealousTurnaway,
+    playForgiveness,
+    playPointerFatigue,
     playAnimation,
     waveHello,
     bone,
@@ -338,15 +753,11 @@ window.avatar = {
 
 // ================== ANIMATION LOOP ==================
 const MOUTH = ["aa", "ih", "ou", "ee", "oh"];
-let mouthTimer = 0;
-let visualTalkTimer = null;
-
 function estimateVisualTalkDuration(text) {
     return Math.min(15000, Math.max(1800, text.length * 65));
 }
 
 function startVisualTalking(text, emotion = "neutral") {
-    stopSpeaking();
     showEmotion(emotion);
     if (!text) return;
 
@@ -361,41 +772,44 @@ function startVisualTalking(text, emotion = "neutral") {
 
 function animate() {
     requestAnimationFrame(animate);
-    const dt = clock.getDelta();
+    const dt = Math.min(clock.getDelta(), 0.05);
     const t = clock.elapsedTime;
 
     if (vrm) {
+        updateIdleGaze(t, dt);
+        updateIdleExpression(t);
         gazeTarget.position.lerp(
             desiredGazePosition,
             Math.min(1, dt * 10),
         );
 
-        // auto blink every 2-5 seconds
+        // Blink at gently varied intervals.
         if (t > nextBlink) {
             blinkNow();
-            nextBlink = t + 2 + Math.random() * 3;
+            nextBlink = t + 3.2 + Math.random() * 3.8;
         }
 
         // fake talking: every ~0.1s pick a random mouth shape
         if (talking) {
             mouthTimer -= dt;
             if (mouthTimer <= 0) {
-                mouthTimer = 0.08 + Math.random() * 0.1;
+                mouthTimer = 0.14 + Math.random() * 0.1;
                 MOUTH.forEach((m) => (target[m] = 0));
                 target[MOUTH[Math.floor(Math.random() * MOUTH.length)]] =
-                    0.4 + Math.random() * 0.5;
+                    0.2 + Math.random() * 0.28;
             }
         }
 
         // glide every expression toward its target value
         for (const name in target) {
             const current = vrm.expressionManager.getValue(name) ?? 0;
-            const speed = name === "blink" ? 25 : 10; // blink is faster
+            const isMouth = MOUTH.includes(name);
+            const speed = name === "blink" ? 24 : isMouth ? 12 : 5.5;
             const next = current + (target[name] - current) * Math.min(1, dt * speed);
             vrm.expressionManager.setValue(name, next);
         }
 
-        runAnimation(); // body pose / animation
+        runAnimation(dt); // idle motion continues underneath one-shot gestures
 
         const head = bone("head");
         if (head) {
@@ -424,7 +838,7 @@ const FEMALE_HINTS = [
 
 let voice = null;
 
-function pickVoice() {
+function pickVoice(language = "en") {
     const voices = speechSynthesis.getVoices();
     if (!voices.length) return;
 
@@ -433,11 +847,17 @@ function pickVoice() {
         if (voice) return;
     }
 
-    const english = voices.filter((v) => v.lang.toLowerCase().startsWith("en"));
+    const languagePrefix = language === "ru" ? "ru" : "en";
+    const matching = voices.filter((v) =>
+        v.lang.toLowerCase().startsWith(languagePrefix),
+    );
     voice =
-        english.find((v) => FEMALE_HINTS.some((h) => v.name.toLowerCase().includes(h))) ||
-        english[0] ||
+        matching.find((v) => FEMALE_HINTS.some((h) => v.name.toLowerCase().includes(h))) ||
+        matching.find((v) => v.name.toLowerCase().includes("female")) ||
+        matching[0] ||
+        voices.find((v) => v.lang.toLowerCase().startsWith(languagePrefix)) ||
         null;
+    return voice;
 }
 
 function listVoices() {
@@ -448,11 +868,10 @@ function listVoices() {
 
 if (ENABLE_VOICE && "speechSynthesis" in window) {
     pickVoice();
-    speechSynthesis.onvoiceschanged = pickVoice; // voices load late in some browsers
+    speechSynthesis.onvoiceschanged = () => pickVoice(); // voices load late in some browsers
 }
 
 let speechId = 0; // changes whenever a new reply starts, so old callbacks can be ignored
-let emotionTimer = null;
 let speechStartTimer = null;
 let speechWarningShown = false;
 
@@ -465,6 +884,10 @@ function stopSpeaking() {
     activeAnim = null;
     if (ENABLE_VOICE && "speechSynthesis" in window) speechSynthesis.cancel();
     stopTalking();
+    if (vrm) {
+        applyRestPose();
+        look("center");
+    }
 }
 
 function showSpeechWarning(error) {
@@ -494,8 +917,39 @@ function useMouthOnly(id, text, error) {
     }, Math.min(15000, Math.max(1200, text.length * 65)));
 }
 
-function speak(text = "", emotion = "neutral") {
+function speak(text = "", emotion = "neutral", language = "") {
+    stopSpeaking();
+    const id = speechId;
+    if (!language) {
+        language = /[а-яё]/i.test(text) ? "ru" : "en";
+    }
     startVisualTalking(text, emotion);
+
+    if (!ENABLE_VOICE || !("speechSynthesis" in window) || !text) {
+        return;
+    }
+
+    const utterance = new SpeechSynthesisUtterance(text);
+    utterance.lang = language === "ru" ? "ru-RU" : "en-US";
+    utterance.voice = pickVoice(language);
+    utterance.rate = 1;
+    utterance.pitch = 1.05;
+    utterance.onstart = () => {
+        if (id === speechId) startTalking();
+    };
+    utterance.onend = () => {
+        if (id !== speechId) return;
+        stopTalking();
+        emotionTimer = setTimeout(() => showEmotion("neutral"), 1200);
+    };
+    utterance.onerror = (event) => {
+        if (id !== speechId) return;
+        useMouthOnly(id, text, event.error);
+    };
+
+    clearTimeout(visualTalkTimer);
+    speechSynthesis.cancel();
+    speechSynthesis.speak(utterance);
 }
 
 // ================== CHAT ==================
@@ -503,7 +957,233 @@ const form = document.getElementById("prompt-form");
 const promptEl = document.getElementById("prompt");
 const sendBtn = document.getElementById("send");
 const chatsEl = document.getElementById("chats");
+const languageSelect = document.getElementById("language-select");
+const LANGUAGE_STORAGE_KEY = "mila-reply-language";
+const savedLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY);
+languageSelect.value = savedLanguage === "ru" ? "ru" : "en";
 let sending = false;
+
+function updatePromptLanguage() {
+    const isRussian = languageSelect.value === "ru";
+    promptEl.placeholder = isRussian ? "Напишите сообщение…" : "Say something…";
+    promptEl.setAttribute("aria-label", isRussian ? "Сообщение" : "Message");
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, languageSelect.value);
+}
+languageSelect.addEventListener("change", updatePromptLanguage);
+updatePromptLanguage();
+
+// ================== CHARACTER LIBRARY ==================
+const characterLibraryModal = document.getElementById("character-library-modal");
+const characterLibraryGrid = document.getElementById("character-library-grid");
+const characterImportModal = document.getElementById("character-import-modal");
+const characterImportFile = document.getElementById("character-import-file");
+const characterImportName = document.getElementById("character-import-name");
+const characterImportConfirm = document.getElementById("character-import-confirm");
+const MODEL_STORAGE_KEY = "mila-selected-vrm";
+const modelDirectoryUrl = MODEL_FILE.slice(0, MODEL_FILE.lastIndexOf("/") + 1);
+let characterLibrary = null;
+let pendingImportFile = null;
+
+function openCharacterLibrary() {
+    characterLibraryModal.classList.add("open");
+    characterLibraryModal.setAttribute("aria-hidden", "false");
+}
+
+function closeCharacterLibrary() {
+    characterLibraryModal.classList.remove("open");
+    characterLibraryModal.setAttribute("aria-hidden", "true");
+}
+
+function openImportDialog(file) {
+    pendingImportFile = file;
+    characterImportName.value = file.name.replace(/\.vrm$/i, "").replace(/[-_]+/g, " ");
+    characterImportModal.classList.add("open");
+    characterImportModal.setAttribute("aria-hidden", "false");
+    setTimeout(() => {
+        characterImportName.focus();
+        characterImportName.select();
+    }, 100);
+}
+
+function closeImportDialog() {
+    pendingImportFile = null;
+    characterImportModal.classList.remove("open");
+    characterImportModal.setAttribute("aria-hidden", "true");
+}
+
+function escapeHtml(value) {
+    const element = document.createElement("div");
+    element.textContent = value;
+    return element.innerHTML;
+}
+
+function renderCharacterLibrary(data) {
+    characterLibrary = data;
+    characterLibraryGrid.innerHTML = "";
+
+    data.characters.forEach((character) => {
+        const card = document.createElement("article");
+        card.className = `character-card${character.active ? " active" : ""}`;
+        const monogram = escapeHtml(
+            (character.displayName || character.filename || "?").charAt(0),
+        );
+        card.innerHTML = `
+            <div class="character-card-preview">
+                <div class="character-card-monogram">${monogram}</div>
+            </div>
+            <div class="character-card-body">
+                <div class="character-card-title-row">
+                    <div class="character-card-name" title="${escapeHtml(character.displayName)}">${escapeHtml(character.displayName)}</div>
+                    ${character.active ? '<span class="character-active-label">Active</span>' : ""}
+                </div>
+                <div class="character-card-format">${escapeHtml(character.format || "VRM")}</div>
+                <div class="character-card-actions">
+                    <button class="character-switch" type="button" data-character-action="switch" data-character-id="${escapeHtml(character.id)}" ${character.active ? "disabled" : ""}>
+                        ${character.active ? "Selected" : "Switch"}
+                    </button>
+                    <button type="button" data-character-action="rename" data-character-id="${escapeHtml(character.id)}" title="Rename">✎</button>
+                    ${character.id !== "mila" ? '<button class="character-remove" type="button" data-character-action="remove" data-character-id="' + escapeHtml(character.id) + '" title="Remove">×</button>' : ""}
+                </div>
+            </div>
+        `;
+        characterLibraryGrid.appendChild(card);
+    });
+}
+
+async function loadCharacterLibrary(loadSelected = true) {
+    try {
+        const response = await fetch(CHARACTERS_URL);
+        if (!response.ok) throw new Error("Could not load character library.");
+        const data = await response.json();
+        renderCharacterLibrary(data);
+
+        const saved = localStorage.getItem(MODEL_STORAGE_KEY);
+        const selected = data.characters.find((item) => item.filename === saved)
+            || data.characters.find((item) => item.id === data.activeCharacterId)
+            || data.characters.find((item) => item.filename === "character.vrm")
+            || data.characters[0];
+
+        if (selected && loadSelected) {
+            if (selected.filename !== "character.vrm" || saved) {
+                loadVrmModel(
+                    modelDirectoryUrl + encodeURIComponent(selected.filename),
+                    selected.filename,
+                );
+            }
+            localStorage.setItem(MODEL_STORAGE_KEY, selected.filename);
+            await fetch(`/characters/${encodeURIComponent(selected.id)}/activate`, {
+                method: "POST",
+            }).catch((error) => console.error(error));
+            data.characters.forEach((item) => {
+                item.active = item.id === selected.id;
+            });
+            data.activeCharacterId = selected.id;
+            renderCharacterLibrary(data);
+        }
+    } catch (error) {
+        console.error(error);
+        characterLibraryGrid.innerHTML = '<div class="character-library-empty">Character library unavailable.</div>';
+    }
+}
+
+async function switchCharacter(character) {
+    if (!character) return;
+    pointerFatigueWarningCount = 0;
+    pointerFatigueTriggered = false;
+    pointerSamples = [];
+    localStorage.setItem(MODEL_STORAGE_KEY, character.filename);
+
+    await fetch(`/characters/${encodeURIComponent(character.id)}/activate`, {
+        method: "POST",
+    }).catch((error) => console.error(error));
+
+    loadVrmModel(
+        modelDirectoryUrl + encodeURIComponent(character.filename),
+        character.filename,
+    );
+    await loadCharacterLibrary(false);
+    closeCharacterLibrary();
+}
+
+document.getElementById("open-character-library").addEventListener("click", openCharacterLibrary);
+document.querySelectorAll("[data-close-library]").forEach((element) =>
+    element.addEventListener("click", closeCharacterLibrary),
+);
+document.querySelectorAll("[data-close-import]").forEach((element) =>
+    element.addEventListener("click", closeImportDialog),
+);
+
+document.getElementById("add-character-button").addEventListener("click", () => {
+    characterImportFile.value = "";
+    characterImportFile.click();
+});
+
+characterImportFile.addEventListener("change", () => {
+    const file = characterImportFile.files[0];
+    if (file) openImportDialog(file);
+});
+
+characterImportConfirm.addEventListener("click", async () => {
+    if (!pendingImportFile) return;
+    const displayName = characterImportName.value.trim();
+    if (!displayName) {
+        characterImportName.focus();
+        return;
+    }
+
+    const formData = new FormData();
+    formData.append("model", pendingImportFile);
+    formData.append("displayName", displayName);
+    try {
+        const response = await fetch(IMPORT_URL, {
+            method: "POST",
+            body: formData,
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Import failed.");
+        closeImportDialog();
+        await loadCharacterLibrary(false);
+        await switchCharacter(data.character);
+    } catch (error) {
+        console.error(error);
+        addMessage("ai", error.message || "Couldn't import the VRM model.", "error");
+    }
+});
+
+characterLibraryGrid.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-character-action]");
+    if (!button) return;
+    const action = button.dataset.characterAction;
+    const characterId = button.dataset.characterId;
+    const character = characterLibrary?.characters.find((item) => item.id === characterId);
+    if (!character) return;
+
+    if (action === "switch") {
+        await switchCharacter(character);
+    } else if (action === "rename") {
+        const displayName = window.prompt("Character display name", character.displayName);
+        if (!displayName || !displayName.trim()) return;
+        const response = await fetch(`/characters/${encodeURIComponent(characterId)}/rename`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ displayName: displayName.trim() }),
+        });
+        if (response.ok) await loadCharacterLibrary(false);
+    } else if (action === "remove") {
+        if (!window.confirm(`Remove ${character.displayName}?`)) return;
+        const response = await fetch(`/characters/${encodeURIComponent(characterId)}`, {
+            method: "DELETE",
+        });
+        if (response.ok) {
+            const data = await response.json();
+            await loadCharacterLibrary(false);
+            if (character.active) {
+                const fallback = characterLibrary?.characters.find((item) => item.id === data.activeCharacterId);
+                if (fallback) await switchCharacter(fallback);
+            }
+        }
+    }
+});
 
 // role is "user" or "ai". textContent keeps text safe (no HTML injection).
 function addMessage(role, text, extraClass = "") {
@@ -561,14 +1241,17 @@ async function sendMessage() {
     form.classList.add("sending");
     updatePrompt();
 
-    look("up"); // "thinking" glance while waiting
+    look("center");
     const typing = addTyping();
 
     try {
         const res = await fetch(CHAT_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ message }),
+            body: JSON.stringify({
+                message,
+                language: languageSelect.value,
+            }),
         });
         const data = await res.json();
         typing.remove();
@@ -577,7 +1260,18 @@ async function sendMessage() {
         if (!res.ok) throw new Error(data.error || "Something went wrong.");
 
         addMessage("ai", data.reply);
-        speak(data.reply, EMOTIONS.includes(data.emotion) ? data.emotion : "neutral");
+        speak(
+            data.reply,
+            EMOTIONS.includes(data.emotion) ? data.emotion : "neutral",
+            data.language,
+        );
+        if (data.action === "jealous_pout") {
+            playJealousTurnaway();
+        } else if (data.action === "forgive") {
+            playForgiveness();
+        } else {
+            playConversationReaction(data.emotion);
+        }
     } catch (err) {
         console.error("Chat request failed", err);
         typing.remove();
@@ -614,3 +1308,4 @@ async function resetChat() {
 
 updatePrompt();
 loadHistory();
+loadCharacterLibrary();

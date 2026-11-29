@@ -30,7 +30,44 @@
         <span class="mood-dot" aria-hidden="true"></span>
         <span id="project-mood">Neutral</span>
       </div>
+      <button id="open-character-library" class="character-library-button" type="button">
+        Characters
+      </button>
     </header>
+
+    <div id="character-library-modal" class="character-library-modal" aria-hidden="true">
+      <div class="character-library-backdrop" data-close-library></div>
+      <section class="character-library-window" role="dialog" aria-modal="true" aria-labelledby="character-library-title">
+        <header class="character-library-header">
+          <div>
+            <span class="character-library-eyebrow">AURA companions</span>
+            <h2 id="character-library-title">Character Library</h2>
+          </div>
+          <button class="character-library-close" type="button" data-close-library aria-label="Close character library">×</button>
+        </header>
+        <div id="character-library-grid" class="character-library-grid"></div>
+        <footer class="character-library-footer">
+          <input id="character-import-file" type="file" accept=".vrm" hidden />
+          <button id="add-character-button" class="add-character-button" type="button">
+            <span aria-hidden="true">+</span>
+            Add Character
+          </button>
+        </footer>
+      </section>
+    </div>
+
+    <div id="character-import-modal" class="character-import-modal" aria-hidden="true">
+      <div class="character-import-backdrop" data-close-import></div>
+      <section class="character-import-window" role="dialog" aria-modal="true" aria-labelledby="character-import-title">
+        <h2 id="character-import-title">Name your character</h2>
+        <p>Choose a display name for the imported VRM model.</p>
+        <input id="character-import-name" type="text" maxlength="40" autocomplete="off" />
+        <div class="character-import-actions">
+          <button type="button" class="character-import-cancel" data-close-import>Cancel</button>
+          <button type="button" class="character-import-confirm" id="character-import-confirm">Import</button>
+        </div>
+      </section>
+    </div>
 
     <canvas id="snow" aria-hidden="true"></canvas>
 
@@ -41,6 +78,10 @@
       data-chat-url="{{ url_for('chat') }}"
       data-history-url="{{ url_for('get_history') }}"
       data-reset-url="{{ url_for('reset') }}"
+      data-models-url="{{ url_for('list_models') }}"
+      data-upload-url="{{ url_for('upload_model') }}"
+      data-characters-url="{{ url_for('list_characters') }}"
+      data-import-url="{{ url_for('import_character') }}"
     ></div>
 
     <div class="chat-panel">
@@ -48,6 +89,13 @@
       <div id="chats" aria-live="polite"></div>
 
       <form class="prompt-area" id="prompt-form" autocomplete="off">
+        <label class="language-picker">
+          <span class="visually-hidden">Reply language</span>
+          <select id="language-select" aria-label="Reply language">
+            <option value="en">English</option>
+            <option value="ru">Русский</option>
+          </select>
+        </label>
         <textarea
           id="prompt"
           name="prompt"
