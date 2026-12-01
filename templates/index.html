@@ -30,29 +30,86 @@
         <span class="mood-dot" aria-hidden="true"></span>
         <span id="project-mood">Neutral</span>
       </div>
-      <button id="open-character-library" class="character-library-button" type="button">
-        Characters
-      </button>
     </header>
 
-    <div id="character-library-modal" class="character-library-modal" aria-hidden="true">
-      <div class="character-library-backdrop" data-close-library></div>
-      <section class="character-library-window" role="dialog" aria-modal="true" aria-labelledby="character-library-title">
-        <header class="character-library-header">
+    <button
+      id="open-settings"
+      class="settings-trigger"
+      type="button"
+      aria-label="Open settings"
+      aria-haspopup="dialog"
+      aria-controls="settings-modal"
+    >
+      <ion-icon name="settings-outline" aria-hidden="true"></ion-icon>
+    </button>
+
+    <div id="settings-modal" class="settings-modal" aria-hidden="true">
+      <div class="settings-backdrop" data-close-settings></div>
+      <section class="settings-window" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+        <header class="settings-header">
           <div>
-            <span class="character-library-eyebrow">AURA companions</span>
-            <h2 id="character-library-title">Character Library</h2>
+            <span class="settings-eyebrow">AURA controls</span>
+            <h2 id="settings-title">Settings</h2>
           </div>
-          <button class="character-library-close" type="button" data-close-library aria-label="Close character library">×</button>
+          <button class="settings-close" type="button" data-close-settings aria-label="Close settings">×</button>
         </header>
-        <div id="character-library-grid" class="character-library-grid"></div>
-        <footer class="character-library-footer">
-          <input id="character-import-file" type="file" accept=".vrm" hidden />
-          <button id="add-character-button" class="add-character-button" type="button">
-            <span aria-hidden="true">+</span>
-            Add Character
-          </button>
-        </footer>
+        <div class="settings-content">
+          <section class="settings-section" aria-labelledby="language-settings-title">
+            <div class="settings-section-heading">
+              <div>
+                <span class="settings-section-kicker">Conversation</span>
+                <h3 id="language-settings-title">Language</h3>
+              </div>
+            </div>
+            <p>Choose the language Mila uses in her replies.</p>
+            <label class="settings-field">
+              <span>Response language</span>
+              <select id="language-select" aria-label="Response language">
+                <option value="en">English</option>
+                <option value="ru">Русский</option>
+              </select>
+            </label>
+          </section>
+
+          <section class="settings-section" aria-labelledby="personality-settings-title">
+            <div class="settings-section-heading settings-personality-heading">
+              <div>
+                <span class="settings-section-kicker">How Mila feels</span>
+                <h3 id="personality-settings-title">Personality mode</h3>
+              </div>
+              <span id="personality-mode-status" class="settings-active-badge">Casual active</span>
+            </div>
+            <p>Switch her tone while keeping the same shared conversation.</p>
+            <label class="settings-field personality-picker" id="personality-picker" data-mode="casual">
+              <span>Choose a mode</span>
+              <select id="personality-mode" aria-label="Personality mode">
+                <option value="casual" selected>Casual</option>
+                <option value="yandere">Yandere</option>
+              </select>
+            </label>
+            <p id="personality-mode-description" class="settings-mode-description">
+              Sweet, affectionate, playful, and caring.
+            </p>
+          </section>
+
+          <section class="settings-section settings-characters" aria-labelledby="character-library-title">
+            <div class="settings-section-heading">
+              <div>
+                <span class="settings-section-kicker">Your companions</span>
+                <h3 id="character-library-title">Character Library</h3>
+              </div>
+            </div>
+            <p>Choose who appears in AURA, or add a new VRM companion.</p>
+            <div id="character-library-grid" class="character-library-grid"></div>
+            <footer class="character-library-footer">
+              <input id="character-import-file" type="file" accept=".vrm" hidden />
+              <button id="add-character-button" class="add-character-button" type="button">
+                <span aria-hidden="true">+</span>
+                Add Character
+              </button>
+            </footer>
+          </section>
+        </div>
       </section>
     </div>
 
@@ -89,13 +146,6 @@
       <div id="chats" aria-live="polite"></div>
 
       <form class="prompt-area" id="prompt-form" autocomplete="off">
-        <label class="language-picker">
-          <span class="visually-hidden">Reply language</span>
-          <select id="language-select" aria-label="Reply language">
-            <option value="en">English</option>
-            <option value="ru">Русский</option>
-          </select>
-        </label>
         <textarea
           id="prompt"
           name="prompt"

@@ -958,9 +958,16 @@ const promptEl = document.getElementById("prompt");
 const sendBtn = document.getElementById("send");
 const chatsEl = document.getElementById("chats");
 const languageSelect = document.getElementById("language-select");
+const personalityModeSelect = document.getElementById("personality-mode");
+const personalityPicker = document.getElementById("personality-picker");
+const personalityModeStatus = document.getElementById("personality-mode-status");
+const personalityModeDescription = document.getElementById("personality-mode-description");
 const LANGUAGE_STORAGE_KEY = "mila-reply-language";
+const PERSONALITY_MODE_STORAGE_KEY = "mila-personality-mode";
 const savedLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY);
 languageSelect.value = savedLanguage === "ru" ? "ru" : "en";
+const savedPersonalityMode = localStorage.getItem(PERSONALITY_MODE_STORAGE_KEY);
+personalityModeSelect.value = savedPersonalityMode === "yandere" ? "yandere" : "casual";
 let sending = false;
 
 function updatePromptLanguage() {
@@ -972,8 +979,23 @@ function updatePromptLanguage() {
 languageSelect.addEventListener("change", updatePromptLanguage);
 updatePromptLanguage();
 
+function updatePersonalityMode() {
+    const isYandere = personalityModeSelect.value === "yandere";
+    personalityPicker.dataset.mode = personalityModeSelect.value;
+    personalityModeStatus.dataset.mode = personalityModeSelect.value;
+    personalityModeStatus.textContent = isYandere ? "Yandere active" : "Casual active";
+    personalityModeDescription.textContent = isYandere
+        ? "More clingy, teasing, and playfully jealous."
+        : "Sweet, affectionate, playful, and caring.";
+    localStorage.setItem(PERSONALITY_MODE_STORAGE_KEY, personalityModeSelect.value);
+}
+personalityModeSelect.addEventListener("change", updatePersonalityMode);
+updatePersonalityMode();
+
 // ================== CHARACTER LIBRARY ==================
-const characterLibraryModal = document.getElementById("character-library-modal");
+const settingsModal = document.getElementById("settings-modal");
+const settingsTrigger = document.getElementById("open-settings");
+const settingsCloseButton = document.querySelector(".settings-close");
 const characterLibraryGrid = document.getElementById("character-library-grid");
 const characterImportModal = document.getElementById("character-import-modal");
 const characterImportFile = document.getElementById("character-import-file");
@@ -984,15 +1006,32 @@ const modelDirectoryUrl = MODEL_FILE.slice(0, MODEL_FILE.lastIndexOf("/") + 1);
 let characterLibrary = null;
 let pendingImportFile = null;
 
-function openCharacterLibrary() {
-    characterLibraryModal.classList.add("open");
-    characterLibraryModal.setAttribute("aria-hidden", "false");
+function openSettingsPanel() {
+    settingsModal.classList.add("open");
+    settingsModal.setAttribute("aria-hidden", "false");
+    settingsCloseButton.focus();
+    loadCharacterLibrary(false);
 }
 
-function closeCharacterLibrary() {
-    characterLibraryModal.classList.remove("open");
-    characterLibraryModal.setAttribute("aria-hidden", "true");
+function closeSettingsPanel() {
+    settingsModal.classList.remove("open");
+    settingsModal.setAttribute("aria-hidden", "true");
+    settingsTrigger.focus();
 }
+
+settingsTrigger.addEventListener("click", openSettingsPanel);
+document.querySelectorAll("[data-close-settings]").forEach((element) =>
+    element.addEventListener("click", closeSettingsPanel),
+);
+
+document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    if (characterImportModal.classList.contains("open")) {
+        closeImportDialog();
+    } else if (settingsModal.classList.contains("open")) {
+        closeSettingsPanel();
+    }
+});
 
 function openImportDialog(file) {
     pendingImportFile = file;
@@ -1102,13 +1141,9 @@ async function switchCharacter(character) {
         character.filename,
     );
     await loadCharacterLibrary(false);
-    closeCharacterLibrary();
+    closeSettingsPanel();
 }
 
-document.getElementById("open-character-library").addEventListener("click", openCharacterLibrary);
-document.querySelectorAll("[data-close-library]").forEach((element) =>
-    element.addEventListener("click", closeCharacterLibrary),
-);
 document.querySelectorAll("[data-close-import]").forEach((element) =>
     element.addEventListener("click", closeImportDialog),
 );
@@ -1251,6 +1286,7 @@ async function sendMessage() {
             body: JSON.stringify({
                 message,
                 language: languageSelect.value,
+                personalityMode: personalityModeSelect.value,
             }),
         });
         const data = await res.json();

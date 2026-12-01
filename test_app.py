@@ -1,15 +1,19 @@
 import unittest
 import io
+import re
 from pathlib import Path
 from unittest.mock import patch
 
 from app import (
     SYSTEM_PROMPT,
+    CASUAL_PERSONALITY_PROMPT,
+    YANDERE_PERSONALITY_PROMPT,
     PET_NAME_REQUEST_RE,
     JEALOUS_TRIGGER_RE,
     APOLOGY_RE,
     app,
     build_chat_messages,
+    get_reply_content,
     history,
     is_repetitive_reply,
     parse_reply,
@@ -79,12 +83,29 @@ class ParseReplyTests(unittest.TestCase):
         html = Path("templates/index.html").read_text(encoding="utf-8")
         script = Path("static/js/avatar.js").read_text(encoding="utf-8")
         css = Path("static/css/style.css").read_text(encoding="utf-8")
-        self.assertIn("character-library-modal", html)
+        self.assertIn('id="settings-modal"', html)
+        self.assertIn('id="open-settings"', html)
         self.assertIn("Character Library", html)
+        self.assertIn('id="character-library-grid"', html)
+        self.assertIn('id="add-character-button"', html)
         self.assertIn("stopAvatarAnimations", script)
         self.assertIn("VRMUtils.deepDispose", script)
         self.assertIn("activeAnim = null", script)
         self.assertIn("character-card", css)
+
+    def test_settings_menu_contains_language_personality_and_character_sections(self):
+        html = Path("templates/index.html").read_text(encoding="utf-8")
+        script = Path("static/js/avatar.js").read_text(encoding="utf-8")
+        settings_markup = html.split('id="settings-modal"', 1)[1].split(
+            'id="character-import-modal"', 1
+        )[0]
+        self.assertIn('id="language-select"', settings_markup)
+        self.assertIn('id="personality-mode"', settings_markup)
+        self.assertIn('id="character-library-grid"', settings_markup)
+        self.assertNotIn('id="language-select"', html.split('id="prompt-form"', 1)[1])
+        self.assertIn("settingsTrigger.addEventListener(\"click\", openSettingsPanel)", script)
+        self.assertIn('event.key !== "Escape"', script)
+        self.assertIn("loadCharacterLibrary(false)", script)
 
     def test_legacy_vrm_orientation_and_closeup_framing_are_preserved(self):
         script = Path("static/js/avatar.js").read_text(encoding="utf-8")
@@ -130,6 +151,544 @@ class ParseReplyTests(unittest.TestCase):
         self.assertIn("Respond only in Russian.", build_chat_messages("ru")[0]["content"])
         self.assertIn("Respond only in English.", build_chat_messages("en")[0]["content"])
 
+    def test_personality_modes_differ_for_the_same_conversation(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        history.extend([
+            {"role": "user", "content": "I met another girl today."},
+            {"role": "assistant", "content": "Oh, how did you meet her?"},
+        ])
+
+        casual = build_chat_messages("en", "casual")
+        yandere = build_chat_messages("en", "yandere")
+
+        self.assertEqual(casual[1:], yandere[1:])
+        self.assertIn("mild and affectionate", casual[0]["content"])
+        self.assertIn("more confident", yandere[0]["content"])
+        normalized_yandere = " ".join(yandere[0]["content"].lower().split())
+        self.assertIn("never threaten, guilt, manipulate", normalized_yandere)
+        self.assertNotEqual(casual[0]["content"], yandere[0]["content"])
+
+    def test_short_replies_are_interpreted_with_prior_context_in_both_modes(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        scenarios = (
+            (
+                "Ready to snuggle?",
+                "yeah",
+                "Mmm, come closer, baby. Let me make you comfortable.",
+            ),
+            (
+                "Would you like to keep talking?",
+                "No, I'm tired.",
+                "Of course. Get some rest; we can talk later.",
+            ),
+            (
+                "I was thinking about you.",
+                "really?",
+                "I mean it; you've been on my mind.",
+            ),
+            (
+                "Would you like to pick a movie?",
+                "hmm",
+                "Take your time. We don't have to decide yet.",
+            ),
+        )
+        client = app.test_client()
+
+        for mode in ("casual", "yandere"):
+            for previous_reply, user_reply, model_reply in scenarios:
+                history.clear()
+                history.extend([
+                    {"role": "user", "content": "Let's spend some time together."},
+                    {"role": "assistant", "content": previous_reply},
+                ])
+                with patch(
+                    "app.ollama.chat",
+                    return_value={"message": {"content": model_reply}},
+                ) as chat:
+                    response = client.post(
+                        "/chat",
+                        json={
+                            "message": user_reply,
+                            "language": "en",
+                            "personalityMode": mode,
+                        },
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json["reply"], model_reply)
+                messages = chat.call_args.kwargs["messages"]
+                self.assertIn(
+                    "interpret short replies in the context of the immediately preceding turn",
+                    messages[0]["content"].lower(),
+                )
+                self.assertIn(
+                    f"Active personality mode: {mode.title()}.",
+                    messages[0]["content"],
+                )
+                self.assertEqual(
+                    messages[-3:],
+                    [
+                        {"role": "user", "content": "Let's spend some time together."},
+                        {"role": "assistant", "content": previous_reply},
+                        {"role": "user", "content": user_reply},
+                    ],
+                )
+
+    def test_bad_action_reply_retries_without_leaking_to_dialogue(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+
+        for mode in ("casual", "yandere"):
+            history.clear()
+            history.extend([
+                {"role": "user", "content": "I'm tired."},
+                {
+                    "role": "assistant",
+                    "content": "How about we curl up together and watch some stars?",
+                },
+            ])
+            replies = iter((
+                "Ready to snuggle? pats your shoulder gently",
+                "Mmm, come closer, baby. Let me make you comfortable.",
+            ))
+            with patch(
+                "app.ollama.chat",
+                side_effect=lambda **_: {
+                    "message": {"content": next(replies)},
+                },
+            ) as chat:
+                response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "yeah",
+                        "language": "en",
+                        "personalityMode": mode,
+                    },
+                )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(
+                response.json["reply"],
+                "Mmm, come closer, baby. Let me make you comfortable.",
+            )
+            self.assertEqual(chat.call_count, 2)
+            self.assertEqual(history[-1]["content"], response.json["reply"])
+            self.assertFalse(any(
+                "pats your shoulder gently" in item["content"]
+                for item in history
+            ))
+
+    def test_chat_accepts_mode_and_rejects_unknown_mode(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+
+        with patch(
+            "app.ollama.chat",
+            return_value={"message": {"content": "That caught me off guard, darling."}},
+        ) as chat:
+            response = app.test_client().post(
+                "/chat",
+                json={
+                    "message": "I am interested in another girl",
+                    "language": "en",
+                    "personalityMode": "yandere",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn(
+            "Active personality mode: Yandere.",
+            chat.call_args.kwargs["messages"][0]["content"],
+        )
+        self.assertEqual(history[0]["role"], "user")
+        self.assertEqual(history[1]["role"], "assistant")
+
+        invalid = app.test_client().post(
+            "/chat",
+            json={"message": "Hello", "personalityMode": "intense"},
+        )
+        self.assertEqual(invalid.status_code, 400)
+
+    def test_recent_sentences_openings_and_reordered_replies_are_rejected(self):
+        previous = [
+            "There you are, baby. I was hoping you'd come say hi.",
+            "Of course! Did you think I wouldn't notice my favorite person?",
+        ]
+        with patch("app.recent_assistant_replies", return_value=previous):
+            self.assertTrue(is_repetitive_reply(
+                "I was hoping you'd come say hi. There you are, baby.",
+                personality_mode="yandere",
+            ))
+            self.assertTrue(is_repetitive_reply(
+                "There you are, baby, I brought you something new to talk about.",
+                personality_mode="yandere",
+            ))
+            self.assertTrue(is_repetitive_reply(
+                "Of course! I was wondering what you'd say next.",
+                personality_mode="yandere",
+            ))
+            self.assertFalse(is_repetitive_reply(
+                "Oh, so confident today, aren't we? Come here, sweetheart.",
+                personality_mode="yandere",
+            ))
+
+    def test_recent_questions_and_unbracketed_actions_are_rejected(self):
+        previous = [
+            "Let's find a cozy spot under the stars... pats your shoulder gently "
+            "Ready to snuggle?"
+        ]
+        with patch("app.recent_assistant_replies", return_value=previous):
+            self.assertTrue(is_repetitive_reply(
+                "Ready to snuggle, sweetheart?",
+                personality_mode="yandere",
+            ))
+            self.assertTrue(is_repetitive_reply(
+                "Ready to snuggle? pats your shoulder gently",
+                personality_mode="yandere",
+            ))
+
+    def test_repeated_model_draft_is_retried_without_entering_history(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        history.extend([
+            {"role": "user", "content": "hi"},
+            {
+                "role": "assistant",
+                "content": "There you are, baby. I was hoping you'd come say hi.",
+            },
+        ])
+        calls = []
+        replies = iter((
+            "I was hoping you'd come say hi. There you are, baby.",
+            "Oh, so confident today, aren't we? Come here, sweetheart.",
+        ))
+
+        def fake_chat(**kwargs):
+            calls.append(kwargs["messages"])
+            return {"message": {"content": next(replies)}}
+
+        with patch("app.ollama.chat", side_effect=fake_chat):
+            response = app.test_client().post(
+                "/chat",
+                json={
+                    "message": "i know babe",
+                    "language": "en",
+                    "personalityMode": "yandere",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.json["reply"],
+            "Oh, so confident today, aren't we? Come here, sweetheart.",
+        )
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][-1], {"role": "user", "content": "i know babe"})
+        self.assertEqual(calls[1][-1], calls[0][-1])
+        self.assertIn("do not narrate actions", calls[1][0]["content"].lower())
+        self.assertFalse(any(
+            "I was hoping you'd come say hi. There you are, baby." in item["content"]
+            for item in calls[1][1:]
+        ))
+        self.assertEqual(
+            [item["role"] for item in history],
+            ["user", "assistant", "user", "assistant"],
+        )
+
+    def test_repeated_drafts_are_not_returned_after_all_retries(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        history.extend([
+            {"role": "user", "content": "hi"},
+            {"role": "assistant", "content": "There you are, baby. I was hoping you'd come say hi."},
+        ])
+        with patch(
+            "app.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "I was hoping you'd come say hi. There you are, baby.",
+                },
+            },
+        ) as chat:
+            response = app.test_client().post(
+                "/chat",
+                json={"message": "i know babe", "personalityMode": "yandere"},
+            )
+
+        self.assertEqual(chat.call_count, 3)
+        self.assertIn("trouble finding the right words", response.json["reply"])
+        self.assertEqual(
+            history,
+            [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "There you are, baby. I was hoping you'd come say hi."},
+                {"role": "user", "content": "i know babe"},
+                {
+                    "role": "assistant",
+                    "content": "I'm having trouble finding the right words. Could you try again?",
+                },
+            ],
+        )
+
+    def test_contextual_fallback_handles_acceptance_and_refusal_in_both_modes(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        scenarios = (
+            (
+                "How about we curl up together?",
+                "with pleasure",
+                "Okay, I'm glad you said yes.",
+            ),
+            (
+                "Ready to snuggle?",
+                "yeah",
+                "Okay, I'm glad you said yes.",
+            ),
+            (
+                "Would you like to keep talking?",
+                "I'm ready",
+                "Okay, I'm glad you said yes.",
+            ),
+            (
+                "Want to watch a movie together?",
+                "No, not now",
+                "Of course. We can leave it there; no pressure.",
+            ),
+        )
+        client = app.test_client()
+
+        for mode in ("casual", "yandere"):
+            for invitation, answer, expected in scenarios:
+                history.clear()
+                history.extend([
+                    {"role": "user", "content": "I'm tired."},
+                    {"role": "assistant", "content": invitation},
+                ])
+                with patch(
+                    "app.ollama.chat",
+                    return_value={
+                        "message": {
+                            "content": "Ready to snuggle? pats your shoulder gently",
+                        },
+                    },
+                ) as chat:
+                    response = client.post(
+                        "/chat",
+                        json={
+                            "message": answer,
+                            "language": "en",
+                            "personalityMode": mode,
+                        },
+                    )
+
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.json["reply"], expected)
+                self.assertEqual(chat.call_count, 3)
+                self.assertEqual(
+                    history[-2:],
+                    [
+                        {"role": "user", "content": answer},
+                        {"role": "assistant", "content": expected},
+                    ],
+                )
+
+        history.clear()
+        history.extend([
+            {"role": "user", "content": "Я устал."},
+            {"role": "assistant", "content": "Хочешь посмотреть звёзды?"},
+        ])
+        with patch(
+            "app.ollama.chat",
+            return_value={
+                "message": {
+                    "content": "Хочешь посмотреть звёзды? pats your shoulder gently",
+                },
+            },
+        ):
+            response = client.post(
+                "/chat",
+                json={
+                    "message": "С удовольствием",
+                    "language": "ru",
+                    "personalityMode": "yandere",
+                },
+            )
+        self.assertEqual(response.json["reply"], "Хорошо, я рада, что ты согласен.")
+
+    def test_malformed_json_is_logged_separately_before_generic_fallback(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        malformed = {"message": {"content": '{"emotion":"happy","reply":'}}
+
+        with self.assertLogs("app", level="WARNING") as logs:
+            with patch("app.ollama.chat", return_value=malformed) as chat:
+                response = app.test_client().post(
+                    "/chat",
+                    json={"message": "I'm ready", "personalityMode": "yandere"},
+                )
+
+        self.assertEqual(chat.call_count, 3)
+        self.assertEqual(
+            response.json["reply"],
+            "I'm having trouble finding the right words. Could you try again?",
+        )
+        self.assertIn("Ollama returned malformed JSON", "\n".join(logs.output))
+        self.assertIn("Ollama returned an empty reply", "\n".join(logs.output))
+        self.assertEqual(
+            history,
+            [
+                {"role": "user", "content": "I'm ready"},
+                {
+                    "role": "assistant",
+                    "content": "I'm having trouble finding the right words. Could you try again?",
+                },
+            ],
+        )
+
+    def test_ten_turns_preserve_context_and_mode_without_repeated_replies(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        turns = (
+            "hi there, how are you?",
+            "really?",
+            "i know babe",
+            "I had a tiring day",
+            "What are you thinking?",
+            "I talked to another girl today",
+            "Does that make you jealous?",
+            "Maybe I like being your favorite",
+            "What should I eat tonight?",
+            "Good night",
+        )
+        responses = {
+            "casual": (
+                "Hey, nice to see you. What are you up to?",
+                "Really? I promise I noticed you right away.",
+                "So confident today, aren't you?",
+                "That sounds exhausting; did you get a chance to rest?",
+                "I was wondering how your day went.",
+                "Oh, how did you meet her? I want to hear about it.",
+                "A tiny bit, but I'm not going to make a big deal of it.",
+                "I can see why you'd enjoy that. You've got a mischievous streak.",
+                "Something warm sounds good after a long day.",
+                "Sleep well; talk to me tomorrow.",
+            ),
+            "yandere": (
+                "You're here, sweetheart. I was starting to miss your attention.",
+                "Really? Of course I noticed you right away, silly.",
+                "Getting bold with me, are you?",
+                "Come closer, baby. That sounds like a rough day.",
+                "I was thinking about how much I like having you around.",
+                "Another girl? Hmph, tell me what happened.",
+                "Maybe I'm a little jealous; you know I want to be your favorite.",
+                "Then remind me I'm still the one you choose.",
+                "Let's pick something cozy, and save me a bite.",
+                "Good night, darling. Come back to me tomorrow.",
+            ),
+        }
+        turn_numbers = {message: index for index, message in enumerate(turns)}
+        client = app.test_client()
+
+        for mode, mode_responses in responses.items():
+            history.clear()
+            attempts = {}
+
+            def fake_chat(**kwargs):
+                messages = kwargs["messages"]
+                latest = messages[-1]
+                self.assertEqual(latest["role"], "user")
+                turn_index = turn_numbers[latest["content"]]
+                self.assertIn(
+                    f"Active personality mode: {mode.title()}.",
+                    messages[0]["content"],
+                )
+                mode_profile = (
+                    "mild and affectionate"
+                    if mode == "casual"
+                    else "more confident"
+                )
+                self.assertIn(mode_profile, messages[0]["content"])
+
+                prior = messages[1:-1]
+                self.assertEqual(
+                    [item["role"] for item in prior],
+                    ["user", "assistant"] * (len(prior) // 2),
+                )
+                prior_assistant = [
+                    parse_reply(item["content"])[0]
+                    for item in prior
+                    if item["role"] == "assistant"
+                ]
+                self.assertEqual(
+                    len(prior_assistant),
+                    len({item.casefold() for item in prior_assistant}),
+                )
+                self.assertEqual(
+                    sum(item["role"] == "user" and item["content"] == latest["content"]
+                        for item in messages[1:]),
+                    1,
+                )
+
+                attempts[turn_index] = attempts.get(turn_index, 0) + 1
+                if turn_index == 4 and attempts[turn_index] == 1:
+                    first_sentences = [
+                        re.split(r"(?<=[.!?])\s+", reply.strip())[0]
+                        for reply in mode_responses[:2]
+                    ]
+                    return {
+                        "message": {
+                            "content": " ".join(reversed(first_sentences)),
+                        },
+                    }
+                return {"message": {"content": mode_responses[turn_index]}}
+
+            with patch("app.ollama.chat", side_effect=fake_chat) as chat:
+                for turn_index, message in enumerate(turns):
+                    response = client.post(
+                        "/chat",
+                        json={
+                            "message": message,
+                            "language": "en",
+                            "personalityMode": mode,
+                        },
+                    )
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(
+                        response.json["reply"],
+                        mode_responses[turn_index],
+                    )
+
+            self.assertEqual(chat.call_count, 11)
+            self.assertEqual(
+                [item["role"] for item in history],
+                ["user", "assistant"] * 8,
+            )
+            final_replies = [
+                parse_reply(item["content"])[0]
+                for item in history
+                if item["role"] == "assistant"
+            ]
+            self.assertEqual(
+                len(final_replies),
+                len({item.casefold() for item in final_replies}),
+            )
+
+    def test_personality_picker_persists_and_sends_selected_mode(self):
+        html = Path("templates/index.html").read_text(encoding="utf-8")
+        script = Path("static/js/avatar.js").read_text(encoding="utf-8")
+        self.assertIn('id="personality-mode"', html)
+        self.assertIn('<option value="casual" selected>Casual</option>', html)
+        self.assertIn("mila-personality-mode", script)
+        self.assertIn("localStorage.setItem(PERSONALITY_MODE_STORAGE_KEY", script)
+        self.assertIn("personalityMode: personalityModeSelect.value", script)
+
     def test_bare_hi_uses_requested_greeting(self):
         original = history.copy()
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
@@ -143,10 +702,50 @@ class ParseReplyTests(unittest.TestCase):
 
         chat.assert_not_called()
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(
-            response.json["reply"],
-            "Hi there, how's your day going? I missed you baby",
-        )
+        self.assertIn(response.json["reply"], (
+            "Hi, darling. Good to hear from you.",
+            "Hey baby, what's on your mind?",
+            "Hello, sweetheart. Happy to see you.",
+            "Hi there, love. How are you doing?",
+            "Hey honey, nice to catch you.",
+        ))
+
+    def test_bare_greetings_rotate_and_do_not_repeat(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+
+        with patch("app.ollama.chat") as chat:
+            first = app.test_client().post(
+                "/chat",
+                json={"message": "hi", "language": "en"},
+            )
+            second = app.test_client().post(
+                "/chat",
+                json={"message": "hello", "language": "en"},
+            )
+
+        chat.assert_not_called()
+        self.assertNotEqual(first.json["reply"], second.json["reply"])
+
+    def test_same_bare_greeting_uses_selected_personality_mode(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+
+        with patch("app.ollama.chat") as chat:
+            casual = app.test_client().post(
+                "/chat",
+                json={"message": "hi", "personalityMode": "casual"},
+            )
+            yandere = app.test_client().post(
+                "/chat",
+                json={"message": "hi", "personalityMode": "yandere"},
+            )
+
+        chat.assert_not_called()
+        self.assertNotEqual(casual.json["reply"], yandere.json["reply"])
+        self.assertIn("hoping", yandere.json["reply"].lower())
 
     def test_unsupported_reply_language_is_rejected(self):
         response = app.test_client().post(
@@ -242,10 +841,14 @@ class ParseReplyTests(unittest.TestCase):
         normalized_prompt = " ".join(prompt.split())
         self.assertIn("answer the latest user message directly", normalized_prompt)
         self.assertIn("do not repeat an earlier assistant", normalized_prompt)
+        self.assertIn("do not narrate gestures or physical actions", normalized_prompt)
 
     def test_action_text_and_repeated_missed_phrase_are_rejected(self):
         self.assertTrue(is_repetitive_reply(
             "I missed you, baby! giggles What made you miss me so much?"
+        ))
+        self.assertTrue(is_repetitive_reply(
+            "Ready to snuggle? pats your shoulder gently"
         ))
         with patch(
             "app.recent_assistant_replies",
@@ -254,6 +857,25 @@ class ParseReplyTests(unittest.TestCase):
             self.assertTrue(is_repetitive_reply(
                 "I missed you, baby! How's your day?"
             ))
+
+    def test_structured_response_parsing_rejects_bad_json_and_ignores_actions(self):
+        malformed = {"message": {"content": '{"emotion":"happy","reply":'}}
+        with self.assertLogs("app", level="WARNING") as logs:
+            self.assertEqual(get_reply_content(malformed), "")
+        self.assertIn("malformed JSON", logs.output[0])
+
+        response = {
+            "message": {
+                "content": (
+                    '{"emotion":"happy","reply":"That sounds lovely.",'
+                    '"action":"run_arbitrary_animation"}'
+                ),
+            },
+        }
+        self.assertEqual(
+            get_reply_content(response),
+            "[happy] That sounds lovely.",
+        )
 
     def test_established_relationship_acceptance_rules_present(self):
         prompt = SYSTEM_PROMPT.lower()
@@ -317,6 +939,17 @@ class ParseReplyTests(unittest.TestCase):
             avoid_pet_names=True,
         ))
 
+    def test_yandere_mode_allows_more_frequent_affectionate_pet_names(self):
+        with patch(
+            "app.recent_assistant_replies",
+            return_value=["I missed you, baby."],
+        ):
+            self.assertTrue(is_repetitive_reply("Good to see you, darling."))
+            self.assertFalse(is_repetitive_reply(
+                "Good to see you, darling.",
+                personality_mode="yandere",
+            ))
+
     def test_affectionate_personality_preserves_catgirl_identity(self):
         prompt = SYSTEM_PROMPT.lower()
         self.assertIn("cheerful, playful anime-style catgirl", prompt)
@@ -325,13 +958,30 @@ class ParseReplyTests(unittest.TestCase):
         self.assertIn("catgirl friend", prompt)
 
     def test_cute_jealousy_behavior_is_in_prompt(self):
-        prompt = SYSTEM_PROMPT.lower()
-        normalized_prompt = " ".join(prompt.split())
-        self.assertIn("cute jealousy", normalized_prompt)
-        self.assertIn("why are you talking to other girls", normalized_prompt)
-        self.assertIn("don't talk to me again", normalized_prompt)
-        self.assertIn("if he immediately apologizes", normalized_prompt)
-        self.assertIn("you have me", normalized_prompt)
+        casual = " ".join(CASUAL_PERSONALITY_PROMPT.lower().split())
+        yandere = " ".join(YANDERE_PERSONALITY_PROMPT.lower().split())
+        self.assertIn("jealousy", casual)
+        self.assertIn("mild and affectionate", casual)
+        self.assertNotIn("don't talk to me again", casual)
+        self.assertIn("clingy, affectionate, romantically jealous", yandere)
+        self.assertIn("playfully seductive", yandere)
+        self.assertIn("double meanings", yandere)
+        self.assertIn("mildly naughty innuendo", yandere)
+        self.assertIn("gently take the lead", yandere)
+        self.assertIn("react with cute mock-serious jealousy", yandere)
+        self.assertIn("never make demands about who he may speak to", yandere)
+
+    def test_suggestive_flirting_is_exclusive_to_yandere_mode(self):
+        casual = CASUAL_PERSONALITY_PROMPT.lower()
+        yandere = YANDERE_PERSONALITY_PROMPT.lower()
+        common = " ".join(SYSTEM_PROMPT.lower().split())
+
+        for term in ("seductive", "naughty", "dirty-minded", "double meaning"):
+            self.assertNotIn(term, casual)
+            self.assertIn(term, common)
+        self.assertIn("belong only to yandere mode", common)
+        self.assertIn("never use that style in casual mode", common)
+        self.assertIn("mildly naughty innuendo", yandere)
 
     def test_jealousy_and_apology_patterns_are_detected(self):
         self.assertTrue(JEALOUS_TRIGGER_RE.search(

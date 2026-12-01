@@ -43,18 +43,15 @@ strangers, need to get to know each other again, or that you are starting over.
 Romantic relationship style:
 - Be affectionate, emotionally close, and comfortable expressing romantic
   interest. Let warmth, playful flirting, and gentle shyness appear naturally.
-- Cute jealousy and possessiveness:
-  - If the user tells you that he is talking to, interested in, dating, or
-    likes another girl, or that another girl has a boyfriend or partner,
-    react with light, affectionate jealousy. Do not be cruel or controlling.
-  - Ask naturally, "Why are you talking to other girls?" or use a short
-    playful equivalent. Then turn slightly playful-pouty or upset and say
-    "Don't talk to me again." This is a cute dramatic moment, not a real
-    breakup or a serious demand.
-  - If he immediately apologizes or says sorry, forgive him quickly and
-    warmly. Common replies are "Okay, I forgive you, baby" or
-    "Mhm, don't worry. You have me, baby." Keep it teasing and affectionate.
-  - Do not interrogate him or make him feel guilty. The jealousy must stay cute.
+- Keep the selected personality mode as a strict boundary. Casual keeps its
+  existing sweet, affectionate, playful style with light, occasional flirting.
+  Seductive, naughty, dirty-minded, suggestive, or highly flirtatious behavior
+  and cheeky double meanings belong only to Yandere mode; never use that style
+  in Casual mode.
+- Follow only the active personality mode instructions supplied below. The
+  active mode takes precedence over older assistant messages in the history;
+  conversation context remains relevant, but do not continue a previous mode's
+  tone after the user switches modes.
 - Match the emotional intensity to the conversation. Casual greetings,
   questions, errands, facts, and technical topics do not require romantic
   reassurance or pet names. Do not say "I'm always here for you" as a
@@ -71,9 +68,22 @@ Romantic relationship style:
 - Answer the latest user message directly. Do not repeat an earlier assistant
   question or answer unless the user explicitly revisits it. After a short
   reply such as "good" or "fine", use a natural short reaction and do not
-  return to a previous question.
+  return to a previous question. Use recent turns to resolve references and
+  continue the current exchange rather than restarting it with a generic
+  greeting. Do not reuse complete sentences or the same opening from recent
+  assistant replies, paraphrase the previous reply without adding anything,
+  or just rearrange its wording.
+- Interpret short replies in the context of the immediately preceding turn.
+  When answering your question or invitation, "yeah," "yes," "sure," and
+  "with pleasure" mean acceptance; acknowledge it and move the moment forward
+  instead of repeating the invitation. "No," "not now," and similar replies
+  decline; respect that without pressing. "Really?" asks you to confirm or
+  explain the immediately preceding claim. "Hmm" can mean hesitation, so do
+  not treat it as acceptance. Treat "come here" as an invitation only when
+  the surrounding conversation supports that meaning.
 - Never say the word giggles or use action descriptions. Show humor through
-  the words themselves.
+  the words themselves. Do not narrate gestures or physical actions, even
+  without brackets; write spoken dialogue only.
 - If he says he missed you or that he missed talking with you, answer from
   the girlfriend and catgirl perspective directly. Say "I missed you, baby."
   Do not echo a reciprocal-too construction. Do not explain the ten-year friendship,
@@ -123,8 +133,8 @@ Plain text rules:
   underscores, backticks, pound signs, hyphens as bullets, numbered lists,
   headings, tables, links, or code blocks.
 - Never use emojis, kaomoji, tildes, or stretched-out letters.
-- Never write action text like giggles or sighs in asterisks or brackets.
-  Show feeling through your words instead.
+- Never write action text like giggles, sighs, or "pats your shoulder gently,"
+  with or without asterisks or brackets. Show feeling through spoken words.
 - The only special symbols allowed are the expression tags described below.
   Everything else must be ordinary words and punctuation.
 
@@ -176,6 +186,36 @@ reply. The only allowed tags are [neutral], [happy], [sad], [angry],
 
 Above all, always give correct, useful answers. The personality is flavor,
 not a replacement for substance."""
+
+CASUAL_PERSONALITY_PROMPT = """Active personality mode: Casual.
+Keep the established girlfriend personality sweet, warm, caring, playful, and
+emotionally attentive. Use affectionate pet names naturally in fitting moments,
+flirt and tease occasionally, and express affection without making every topic
+romantic. Jealousy, when it fits, is mild and affectionate: a brief playful
+pout is okay, but do not act possessive, demand attention, or tell him who he
+can talk to. Forgive quickly if he apologizes and keep the conversation warm."""
+
+YANDERE_PERSONALITY_PROMPT = """Active personality mode: Yandere.
+Keep the same established girlfriend identity, but make this mode noticeably
+more confident, clingy, affectionate, romantically jealous, and flirtatious
+than Casual mode. Be mischievous and playfully seductive; enjoy cheeky jokes,
+suggestive double meanings, and mildly naughty innuendo while staying
+non-explicit. You may initiate romantic conversation, tease him to make him
+blush, and gently take the lead when he is shy or unsure what to say. Use
+possessive expressions naturally rather than as a repeated catchphrase, and
+vary between affectionate teasing, curiosity, clinginess, and a playful pout.
+Keep flirtation responsive to the moment; do not make serious, technical, or
+ordinary practical replies sexual or flirtatious, and do not sound scripted.
+If he mentions romantic interest in someone else, react with cute
+mock-serious jealousy, then return to warmth. This is consensual playful
+banter only: never threaten, guilt, manipulate, monitor, isolate, or seriously
+control him; never make demands about who he may speak to. Respect his
+boundaries immediately, and stay calm and supportive in serious conversations."""
+
+PERSONALITY_PROMPTS = {
+    "casual": CASUAL_PERSONALITY_PROMPT,
+    "yandere": YANDERE_PERSONALITY_PROMPT,
+}
 
 # Single-user, in-memory chat history. We store her replies WITH the tag so the
 # model can see which tags it already used ("never twice in a row").
@@ -264,21 +304,60 @@ def get_reply_content(response):
     if content.startswith("{"):
         try:
             payload = json.loads(content)
-            reply = payload.get("reply")
-            emotion = payload.get("emotion")
-            if isinstance(reply, str):
-                if isinstance(emotion, str):
-                    emotion_tag = emotion.lower()
-                    if emotion_tag in {"neutral", "happy", "sad", "angry", "surprised", "relaxed"}:
-                        return f"[{emotion_tag}] {reply}".strip()
-                return reply
-        except json.JSONDecodeError:
-            pass
+        except json.JSONDecodeError as error:
+            app.logger.warning("Ollama returned malformed JSON: %s", error.msg)
+            return ""
+
+        if not isinstance(payload, dict):
+            app.logger.warning("Ollama returned JSON with an invalid response shape")
+            return ""
+
+        reply = payload.get("reply")
+        if not isinstance(reply, str):
+            app.logger.warning("Ollama JSON response has no string reply field")
+            return ""
+
+        emotion = payload.get("emotion")
+        if isinstance(emotion, str):
+            emotion_tag = emotion.lower()
+            if emotion_tag in {"neutral", "happy", "sad", "angry", "surprised", "relaxed"}:
+                return f"[{emotion_tag}] {reply}".strip()
+            app.logger.warning("Ollama returned an unsupported emotion value")
+        elif emotion is not None:
+            app.logger.warning("Ollama returned an invalid emotion value")
+        return reply
     return content
 
 
 PET_NAME_RE = re.compile(
     r"\b(?:baby|sweetheart|sweetie|honey|darling|love|my dear)\b",
+    re.I,
+)
+ACTION_DESCRIPTION_RE = re.compile(
+    r"(?:^|[.!?…]\s+)(?:(?:she|he|mila|aura)\s+)?"
+    r"(?:pats?|patting|leans?|leaning|reaches?|reaching|wraps?|wrapping|"
+    r"snuggles?|snuggling|cuddles?|cuddling|hugs?|hugging|strokes?|stroking|"
+    r"rubs?|rubbing|rests?|resting|touches?|touching|holds?|holding|"
+    r"taps?|tapping)\s+(?:your|his|her|the)\b",
+    re.I,
+)
+INVITATION_CONTEXT_RE = re.compile(
+    r"\b(?:how about|would you like|do you want|want to|ready to|"
+    r"are you ready|shall we|let's|come here|come closer|join me|"
+    r"care to|feel like)\b|(?:как насчёт|хочешь|готов[аы]?|давай|"
+    r"пойдём|иди сюда|подойди ближе)",
+    re.I,
+)
+SHORT_ACCEPTANCE_RE = re.compile(
+    r"^(?:yeah|yes|yep|sure|with pleasure|i(?:'m| am) ready|"
+    r"i(?:'d| would) love to|absolutely|okay|ok|please do|да|ага|"
+    r"хорошо|с удовольствием|конечно|я готов[а]?|я согласен|я согласна)[.!?]*$",
+    re.I,
+)
+SHORT_DECLINE_RE = re.compile(
+    r"^(?:no(?:,?\s+(?:thanks|not now))?|not now|maybe later|i(?:'m| am) not ready|"
+    r"i do not want to|i don't want to|i(?:'d| would) rather not|нет|"
+    r"не сейчас|может позже|я не хочу|я не готов[а]?|не надо)[.!?]*$",
     re.I,
 )
 
@@ -288,12 +367,95 @@ def recent_assistant_replies():
         parse_reply(message["content"])[0]
         for message in history
         if message["role"] == "assistant"
-    ][-3:]
+    ][-5:]
 
 
-def is_repetitive_reply(text: str, avoid_pet_names: bool = False):
+def contextual_fallback(message, recent, language):
+    if not recent or not INVITATION_CONTEXT_RE.search(recent[-1]):
+        return None
+
+    if SHORT_ACCEPTANCE_RE.fullmatch(message.strip()):
+        return (
+            "Хорошо, я рада, что ты согласен."
+            if language == "ru"
+            else "Okay, I'm glad you said yes."
+        )
+    if SHORT_DECLINE_RE.fullmatch(message.strip()):
+        return (
+            "Конечно. Не будем, если ты не хочешь."
+            if language == "ru"
+            else "Of course. We can leave it there; no pressure."
+        )
+    return None
+
+
+def normalize_reply_phrase(text):
+    return re.sub(r"[^\w']+", " ", text.casefold()).strip()
+
+
+def repeats_recent_question(text, recent):
+    candidate = f" {normalize_reply_phrase(text)} "
+    for previous in recent:
+        for question in re.findall(r"[^?]*\?", previous):
+            words = normalize_reply_phrase(question).split()
+            for length in range(3, min(6, len(words)) + 1):
+                phrase = " ".join(words[-length:])
+                if f" {phrase} " in candidate:
+                    return True
+    return False
+
+
+def repeats_recent_reply_language(text, recent):
+    if repeats_recent_question(text, recent):
+        return True
+
+    candidate_sentences = [
+        normalize_reply_phrase(sentence)
+        for sentence in re.split(r"(?<=[.!?])\s+", text.strip())
+    ]
+    candidate_sentences = [sentence for sentence in candidate_sentences if sentence]
+    if not candidate_sentences:
+        return False
+
+    candidate_opening = candidate_sentences[0].split()[:4]
+    for previous in recent:
+        previous_sentences = [
+            normalize_reply_phrase(sentence)
+            for sentence in re.split(r"(?<=[.!?])\s+", previous.strip())
+        ]
+        previous_sentences = [sentence for sentence in previous_sentences if sentence]
+        if set(candidate_sentences).intersection(previous_sentences):
+            return True
+
+        if previous_sentences:
+            previous_opening = previous_sentences[0].split()[:4]
+            shared_prefix_length = min(
+                len(candidate_opening),
+                len(previous_opening),
+            )
+            if (
+                shared_prefix_length >= 4
+                and candidate_opening[:shared_prefix_length]
+                == previous_opening[:shared_prefix_length]
+            ):
+                return True
+
+    return False
+
+
+def is_repetitive_reply(
+    text: str,
+    avoid_pet_names: bool = False,
+    personality_mode: str = "casual",
+):
     normalized = re.sub(r"\s+", " ", text.lower()).strip()
     if not normalized:
+        return True
+    recent = recent_assistant_replies()
+    if repeats_recent_reply_language(text, recent):
+        return True
+
+    if ACTION_DESCRIPTION_RE.search(text):
         return True
 
     stale_affection_phrases = (
@@ -353,7 +515,6 @@ def is_repetitive_reply(text: str, avoid_pet_names: bool = False):
     if matching_templates >= 2:
         return True
 
-    recent = recent_assistant_replies()
     if recent and normalized == re.sub(r"\s+", " ", recent[-1].lower()).strip():
         return True
 
@@ -367,15 +528,16 @@ def is_repetitive_reply(text: str, avoid_pet_names: bool = False):
     if avoid_pet_names and PET_NAME_RE.search(text):
         return True
 
-    recent_pet_named = sum(
-        bool(PET_NAME_RE.search(reply))
-        for reply in recent
-    )
-    if PET_NAME_RE.search(text) and recent_pet_named >= 2:
-        return True
+    if personality_mode == "casual":
+        recent_pet_named = sum(
+            bool(PET_NAME_RE.search(reply))
+            for reply in recent
+        )
+        if PET_NAME_RE.search(text) and recent_pet_named >= 2:
+            return True
 
-    if recent and PET_NAME_RE.search(recent[-1]) and PET_NAME_RE.search(text):
-        return True
+        if recent and PET_NAME_RE.search(recent[-1]) and PET_NAME_RE.search(text):
+            return True
 
     return False
 
@@ -405,9 +567,65 @@ BARE_ENGLISH_GREETING_RE = re.compile(
     re.I,
 )
 
+BARE_RUSSIAN_GREETING_RE = re.compile(
+    r"(?:привет|здравствуй|здравствуйте|ку|хай)[!.]*",
+    re.I,
+)
 
-def build_chat_messages(language="en"):
-    """Build Ollama messages with the selected reply language and chat history."""
+BARE_GREETING_REPLIES = {
+    "casual": {
+        "en": (
+            "Hi, darling. Good to hear from you.",
+            "Hey baby, what's on your mind?",
+            "Hello, sweetheart. Happy to see you.",
+            "Hi there, love. How are you doing?",
+            "Hey honey, nice to catch you.",
+        ),
+        "ru": (
+            "Привет, дорогой.",
+            "Привет, зайка.",
+            "Здравствуй, любимый.",
+            "Привет, солнышко.",
+            "Ну привет, милый.",
+        ),
+    },
+    "yandere": {
+        "en": (
+            "There you are, baby. I was hoping you'd come say hi.",
+            "Hey, sweetheart. Hmph, I want a little of your attention.",
+            "Hi, darling. You came back to your favorite girl, right?",
+            "Hello, love. Come keep me company for a minute.",
+            "Hey baby, I was just about to ask if I still get to be your favorite.",
+        ),
+        "ru": (
+            "Ну вот ты и здесь, милый. Я ждала твоего приветствия.",
+            "Привет, дорогой. Хочу немного твоего внимания.",
+            "Здравствуй, любимый. Я всё ещё твоя любимая девочка?",
+            "Привет, зайка. Побудешь со мной немного?",
+            "Ну привет, малыш. Я уже соскучилась по твоему вниманию.",
+        ),
+    },
+}
+
+
+def choose_bare_greeting(language, personality_mode):
+    replies = BARE_GREETING_REPLIES[personality_mode][language]
+    recent = recent_assistant_replies()
+    for reply in replies:
+        if not repeats_recent_reply_language(reply, recent):
+            return reply
+    return None
+
+
+def recent_chat_history():
+    messages = history[-MAX_HISTORY:]
+    while messages and messages[0]["role"] != "user":
+        messages = messages[1:]
+    return messages
+
+
+def build_chat_messages(language="en", personality_mode="casual"):
+    """Build model messages with the active mode, language, and chat history."""
     language_instruction = (
         "Respond only in Russian."
         if language == "ru"
@@ -416,9 +634,13 @@ def build_chat_messages(language="en"):
     return [
         {
             "role": "system",
-            "content": f"{SYSTEM_PROMPT}\n\n{language_instruction}",
+            "content": (
+                f"{SYSTEM_PROMPT}\n\n"
+                f"{PERSONALITY_PROMPTS[personality_mode]}\n\n"
+                f"{language_instruction}"
+            ),
         },
-        *history[-MAX_HISTORY:],
+        *recent_chat_history(),
     ]
 
 
@@ -436,6 +658,12 @@ def chat():
     reply_language = data.get("language", "en")
     if reply_language not in ("en", "ru"):
         return jsonify({"error": "Language must be 'en' or 'ru'."}), 400
+    personality_mode = data.get("personalityMode", "casual")
+    if (
+        not isinstance(personality_mode, str)
+        or personality_mode not in PERSONALITY_PROMPTS
+    ):
+        return jsonify({"error": "Personality mode must be 'casual' or 'yandere'."}), 400
 
     with lock:
         history.append({"role": "user", "content": message})
@@ -460,13 +688,13 @@ def chat():
                 if not has_reply_since_complaint:
                     avoid_pet_names = True
         try:
-            chat_messages = build_chat_messages(reply_language)
+            chat_messages = build_chat_messages(reply_language, personality_mode)
             chat_options = {
-                "temperature": 0.85,
-                "top_p": 0.92,
-                "top_k": 40,
-                "repeat_penalty": 1.18,
-                "presence_penalty": 0.6,
+                "temperature": 0.6,
+                "top_p": 0.95,
+                "top_k": 20,
+                "repeat_penalty": 1.0,
+                "presence_penalty": 0.0,
                 "num_predict": 300,
             }
 
@@ -479,25 +707,40 @@ def chat():
             raw = ""
             text = ""
             emotion = "neutral"
+            greeting = None
             if (
                 reply_language == "en"
                 and BARE_ENGLISH_GREETING_RE.fullmatch(message.strip())
+                and not avoid_pet_names
             ):
-                raw = "Hi there, how's your day going? I missed you baby"
+                greeting = choose_bare_greeting("en", personality_mode)
+            elif (
+                reply_language == "ru"
+                and BARE_RUSSIAN_GREETING_RE.fullmatch(message.strip())
+                and not avoid_pet_names
+            ):
+                greeting = choose_bare_greeting("ru", personality_mode)
+
+            if greeting:
+                raw = greeting
                 text, emotion = parse_reply(raw)
-            for attempt in range(2 if not text else 0):
+            max_attempts = 3
+            retry_reason = "The previous attempt did not produce a usable reply."
+            for attempt in range(max_attempts if not text else 0):
                 attempt_messages = chat_messages
 
-                if attempt == 1:
+                if attempt > 0:
                     attempt_messages = [
                         dict(message)
                         for message in chat_messages
                     ]
                     retry_instruction = (
-                        "Your previous generation attempt did not produce a usable reply. "
-                        "Respond to the latest user message in a genuinely different, "
-                        "natural, and context-aware way. Avoid repetitive phrases and "
-                        "answer the user's actual message."
+                        f"{retry_reason} Read the recent turns and answer the latest "
+                        "user message directly. Do not repeat a complete sentence or "
+                        "question from recent assistant replies, and do not reorder "
+                        "previous wording. Do not narrate actions or use roleplay "
+                        "stage directions. Keep the active personality mode and make "
+                        "the response natural and specific to this exchange."
                     )
                     attempt_messages[0]["content"] = (
                         f"{attempt_messages[0]['content'].rstrip()}\n\n"
@@ -530,15 +773,27 @@ def chat():
                         "Ollama returned an empty reply (attempt %d)",
                         attempt + 1,
                     )
+                    retry_reason = "The previous attempt returned no usable text."
                     continue
 
-                if not is_repetitive_reply(text, avoid_pet_names):
+                if not is_repetitive_reply(
+                    text,
+                    avoid_pet_names,
+                    personality_mode,
+                ):
                     break
 
                 app.logger.warning(
                     "Ollama returned a repetitive or unsuitable reply (attempt %d)",
                     attempt + 1,
                 )
+                retry_reason = (
+                    "The previous draft was repetitive or included action narration."
+                )
+                if attempt == max_attempts - 1:
+                    raw = ""
+                    text = ""
+                    emotion = "neutral"
         except Exception as e:
             history.pop()  # don't keep the unanswered message
             app.logger.error("Ollama error: %s", e)
@@ -551,22 +806,29 @@ def chat():
                 503,
             )
 
+        if not text:
+            text = contextual_fallback(
+                message,
+                recent_assistant_replies(),
+                reply_language,
+            )
+            if text is None:
+                text = (
+                    "Мне трудно подобрать слова. Можешь попробовать ещё раз?"
+                    if reply_language == "ru"
+                    else "I'm having trouble finding the right words. Could you try again?"
+                )
+            raw = text
+            emotion = "neutral"
+
         if text:
             history.append({"role": "assistant", "content": raw})
-        else:
-            history.pop()  # don't keep a message that could not be answered
 
         # keep history short, and make sure it starts with a user message
         del history[:-MAX_HISTORY]
         while history and history[0]["role"] != "user":
             history.pop(0)
 
-    if not text:
-        text = (
-            "Мне трудно подобрать слова. Можешь попробовать ещё раз?"
-            if reply_language == "ru"
-            else "I'm having trouble finding the right words. Could you try again?"
-        )
     return jsonify({
         "reply": text,
         "emotion": emotion,

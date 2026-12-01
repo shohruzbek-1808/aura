@@ -144,29 +144,41 @@ body {
   box-shadow: 0 0 10px rgba(243, 167, 184, 0.75);
 }
 
-.character-library-button {
-  margin-top: 12px;
-  height: 32px;
-  padding: 0 12px;
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-radius: 10px;
+.settings-trigger {
+  position: fixed;
+  z-index: 5;
+  top: 28px;
+  right: 32px;
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 14px;
   color: #f3eeff;
   background: rgba(255, 255, 255, 0.08);
   backdrop-filter: blur(12px);
-  font: inherit;
-  font-size: 0.78rem;
-  font-weight: 700;
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.16);
+  font-size: 1.25rem;
   cursor: pointer;
-  pointer-events: auto;
-  transition: 0.2s ease;
+  transition: border-color 0.2s, background 0.2s, transform 0.2s;
 }
 
-.character-library-button:hover {
-  border-color: rgba(205, 187, 255, 0.55);
-  background: rgba(205, 187, 255, 0.14);
+.settings-trigger:hover {
+  transform: translateY(-1px);
+  border-color: rgba(205, 187, 255, 0.58);
+  background: rgba(205, 187, 255, 0.15);
 }
 
-.character-library-modal,
+.settings-trigger:focus-visible,
+.settings-close:focus-visible,
+.settings-field select:focus-visible {
+  outline: 2px solid #cdbbff;
+  outline-offset: 3px;
+}
+
+.settings-modal,
 .character-import-modal {
   position: fixed;
   z-index: 20;
@@ -179,14 +191,14 @@ body {
   transition: opacity 0.22s ease, visibility 0.22s ease;
 }
 
-.character-library-modal.open,
+.settings-modal.open,
 .character-import-modal.open {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
 }
 
-.character-library-backdrop,
+.settings-backdrop,
 .character-import-backdrop {
   position: absolute;
   inset: 0;
@@ -194,27 +206,31 @@ body {
   backdrop-filter: blur(10px);
 }
 
-.character-library-window {
+.settings-backdrop {
+  background: rgba(8, 7, 14, 0.7);
+}
+
+.settings-window {
   position: relative;
-  width: min(760px, calc(100vw - 40px));
-  max-height: min(680px, calc(100vh - 48px));
+  width: min(820px, calc(100vw - 40px));
+  max-height: min(780px, calc(100vh - 48px));
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 24px;
+  border-radius: 22px;
   background: linear-gradient(145deg, rgba(37, 31, 53, 0.98), rgba(20, 19, 29, 0.98));
   box-shadow: 0 24px 80px rgba(0, 0, 0, 0.48);
   transform: translateY(12px) scale(0.98);
   transition: transform 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
-.character-library-modal.open .character-library-window {
+.settings-modal.open .settings-window {
   transform: none;
 }
 
-.character-library-header {
+.settings-header {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -222,7 +238,8 @@ body {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.character-library-eyebrow {
+.settings-eyebrow,
+.settings-section-kicker {
   color: #cdbbff;
   font-size: 0.68rem;
   font-weight: 800;
@@ -230,14 +247,14 @@ body {
   text-transform: uppercase;
 }
 
-.character-library-header h2,
+.settings-header h2,
 .character-import-window h2 {
   margin: 4px 0 0;
   color: #f6f1ff;
   font-size: 1.35rem;
 }
 
-.character-library-close {
+.settings-close {
   width: 36px;
   height: 36px;
   border: 0;
@@ -248,12 +265,110 @@ body {
   cursor: pointer;
 }
 
+.settings-content {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+  min-height: 0;
+  padding: 18px 22px 22px;
+  overflow-y: auto;
+  scrollbar-color: rgba(205, 187, 255, 0.32) transparent;
+}
+
+.settings-section {
+  min-width: 0;
+  padding: 17px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.settings-characters {
+  grid-column: 1 / -1;
+}
+
+.settings-section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.settings-section-heading h3 {
+  margin: 4px 0 0;
+  color: #f6f1ff;
+  font-size: 1rem;
+}
+
+.settings-section p {
+  margin: 8px 0 14px;
+  color: rgba(243, 238, 255, 0.62);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.settings-active-badge {
+  flex: none;
+  border: 1px solid rgba(205, 187, 255, 0.28);
+  border-radius: 999px;
+  padding: 5px 8px;
+  color: #ded3ff;
+  background: rgba(205, 187, 255, 0.1);
+  font-size: 0.66rem;
+  font-weight: 750;
+}
+
+.settings-active-badge[data-mode="yandere"] {
+  border-color: rgba(255, 194, 217, 0.38);
+  color: #ffd1e1;
+  background: rgba(255, 194, 217, 0.1);
+}
+
+.settings-field {
+  display: grid;
+  gap: 7px;
+  color: rgba(243, 238, 255, 0.78);
+  font-size: 0.76rem;
+  font-weight: 650;
+}
+
+.settings-field select {
+  width: 100%;
+  height: 40px;
+  box-sizing: border-box;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 0 11px;
+  color: #f3eeff;
+  background: rgba(14, 13, 22, 0.75);
+  font: inherit;
+  font-size: 0.86rem;
+  cursor: pointer;
+}
+
+.settings-field select option {
+  color: #222;
+  background: #fff;
+}
+
+.personality-picker[data-mode="yandere"] select {
+  border-color: rgba(255, 194, 217, 0.46);
+}
+
+.settings-section .settings-mode-description {
+  margin-bottom: 0;
+  color: rgba(243, 238, 255, 0.48);
+  font-size: 0.74rem;
+}
+
 .character-library-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
   gap: 14px;
   overflow-y: auto;
+  max-height: min(300px, 35vh);
   padding: 18px 24px;
+  scrollbar-color: rgba(205, 187, 255, 0.32) transparent;
 }
 
 .character-card {
@@ -364,8 +479,7 @@ body {
 .character-library-footer {
   display: flex;
   justify-content: flex-end;
-  padding: 14px 24px 18px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  padding: 14px 0 0;
 }
 
 .add-character-button {
@@ -439,19 +553,41 @@ body {
 }
 
 @media (max-width: 600px) {
-  .character-library-window {
+  .settings-trigger {
+    top: 20px;
+    right: 20px;
+    width: 40px;
+    height: 40px;
+  }
+
+  .settings-window {
     width: calc(100vw - 24px);
-    max-height: calc(100vh - 24px);
+    max-height: calc(100dvh - 24px);
+  }
+
+  .settings-header {
+    padding: 18px 18px 14px;
+  }
+
+  .settings-content {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+    padding: 12px;
+  }
+
+  .settings-characters {
+    grid-column: auto;
+  }
+
+  .settings-section {
+    padding: 14px;
   }
 
   .character-library-grid {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    padding-inline: 14px;
-  }
-
-  .character-library-header,
-  .character-library-footer {
-    padding-inline: 14px;
+    grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+    gap: 10px;
+    max-height: min(260px, 35vh);
+    padding: 14px 0;
   }
 }
 
@@ -677,27 +813,6 @@ body {
     0 0 30px rgba(255, 194, 217, 0.16);
 }
 
-.language-picker {
-  flex: none;
-  align-self: center;
-}
-
-.language-picker select {
-  max-width: 100px;
-  padding: 8px 4px;
-  border: 0;
-  outline: none;
-  color: var(--text);
-  background: transparent;
-  font: inherit;
-  font-size: 0.85rem;
-  cursor: pointer;
-}
-
-.language-picker select option {
-  color: #222;
-}
-
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -830,6 +945,11 @@ body {
     left: 20px;
   }
 
+  .settings-trigger {
+    top: 20px;
+    right: 20px;
+  }
+
   .chat-panel {
     left: 16px;
     right: 16px;
@@ -839,6 +959,8 @@ body {
 
 /* ---------- respect "reduce motion" system setting ---------- */
 @media (prefers-reduced-motion: reduce) {
+  .settings-modal,
+  .settings-window,
   .prompt-area,
   .prompt-area .send,
   .prompt-area .send ion-icon,
