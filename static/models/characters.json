@@ -1,5 +1,5 @@
 {
-  "activeCharacterId": "character-1",
+  "activeCharacterId": "mila",
   "characters": [
     {
       "id": "character-1",
@@ -7,7 +7,7 @@
       "filename": "22NU4HV7TY56UFI00Y1XTKRLE.vrm",
       "path": "/static/models/22NU4HV7TY56UFI00Y1XTKRLE.vrm",
       "format": "VRM",
-      "active": true
+      "active": false
     },
     {
       "id": "mila",
@@ -15,7 +15,7 @@
       "filename": "character.vrm",
       "path": "/static/models/character.vrm",
       "format": "VRM",
-      "active": false
+      "active": true
     }
   ]
 }
