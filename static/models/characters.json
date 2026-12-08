@@ -3,7 +3,7 @@
   "characters": [
     {
       "id": "character-1",
-      "displayName": "my BCH",
+      "displayName": "mila",
       "filename": "22NU4HV7TY56UFI00Y1XTKRLE.vrm",
       "path": "/static/models/22NU4HV7TY56UFI00Y1XTKRLE.vrm",
       "format": "VRM",
@@ -11,7 +11,7 @@
     },
     {
       "id": "mila",
-      "displayName": "Mila",
+      "displayName": "aura",
       "filename": "character.vrm",
       "path": "/static/models/character.vrm",
       "format": "VRM",

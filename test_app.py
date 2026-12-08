@@ -16,6 +16,7 @@ from app import (
     get_reply_content,
     history,
     is_repetitive_reply,
+    contextual_fallback,
     parse_reply,
     available_models,
 )
@@ -422,7 +423,8 @@ class ParseReplyTests(unittest.TestCase):
             )
 
         self.assertEqual(chat.call_count, 3)
-        self.assertIn("trouble finding the right words", response.json["reply"])
+        self.assertNotIn("trouble finding the right words", response.json["reply"])
+        self.assertIn("tell me", response.json["reply"].lower())
         self.assertEqual(
             history,
             [
@@ -431,7 +433,7 @@ class ParseReplyTests(unittest.TestCase):
                 {"role": "user", "content": "i know babe"},
                 {
                     "role": "assistant",
-                    "content": "I'm having trouble finding the right words. Could you try again?",
+                    "content": "I hear you. Tell me a little more about what's on your mind.",
                 },
             ],
         )
@@ -521,6 +523,112 @@ class ParseReplyTests(unittest.TestCase):
             )
         self.assertEqual(response.json["reply"], "Хорошо, я рада, что ты согласен.")
 
+    def test_contextual_fallback_answers_gta_question_without_retry_text(self):
+        response = contextual_fallback(
+            "wanna join?, but i don't have Playstation console",
+            [],
+            "en",
+        )
+        self.assertEqual(
+            response,
+            "I'd love to play with you, but I don't have a PlayStation console.",
+        )
+
+    def test_contextual_fallback_answers_physical_request_without_retry_text(self):
+        response = contextual_fallback(
+            "like i need you to get top of on me",
+            [],
+            "en",
+        )
+        self.assertEqual(
+            response,
+            "I'm an AI, so I can't do anything physical, but I can keep the moment warm, romantic, and playful.",
+        )
+
+    def test_contextual_fallback_answers_interests_questions_directly(self):
+        response = contextual_fallback(
+            "can you tell me about your interests?",
+            [],
+            "en",
+        )
+        self.assertIn("games", response.lower())
+        self.assertIn("music", response.lower())
+        self.assertNotIn("add a little more detail", response.lower())
+
+    def test_contextual_fallback_answers_bedtime_and_wife_proposals_in_each_mode(self):
+        casual_bedtime = contextual_fallback(
+            "how about we sleep now",
+            [],
+            "en",
+            "casual",
+        )
+        yandere_bedtime = contextual_fallback(
+            "i mean sleeping",
+            [],
+            "en",
+            "yandere",
+        )
+        casual_proposal = contextual_fallback(
+            "will you be my wife?",
+            [],
+            "en",
+            "casual",
+        )
+        yandere_proposal = contextual_fallback(
+            "will you be my wife?",
+            [],
+            "en",
+            "yandere",
+        )
+
+        self.assertIn("call it a night", casual_bedtime)
+        self.assertIn("all to myself", yandere_bedtime)
+        self.assertIn("Yes", casual_proposal)
+        self.assertIn("proud", yandere_proposal)
+        self.assertNotEqual(casual_bedtime, yandere_bedtime)
+        self.assertNotEqual(casual_proposal, yandere_proposal)
+
+    def test_generic_clarification_deflections_are_rejected(self):
+        self.assertTrue(is_repetitive_reply(
+            "I hear you. Tell me a little more about what's on your mind."
+        ))
+        self.assertTrue(is_repetitive_reply(
+            "I want to give you a good answer. Could you add a little more detail?"
+        ))
+
+    def test_generic_model_replies_fall_back_to_mode_aware_bedtime_response(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+
+        for mode, expected in (
+            ("casual", "call it a night"),
+            ("yandere", "all to myself"),
+        ):
+            history.clear()
+            with patch(
+                "app.ollama.chat",
+                return_value={
+                    "message": {
+                        "content": (
+                            "I hear you. Tell me a little more about what's on your mind."
+                        ),
+                    },
+                },
+            ) as chat:
+                response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "how about we sleep now",
+                        "language": "en",
+                        "personalityMode": mode,
+                    },
+                )
+
+            self.assertEqual(response.status_code, 200)
+            self.assertIn(expected, response.json["reply"])
+            self.assertEqual(chat.call_count, 3)
+
     def test_malformed_json_is_logged_separately_before_generic_fallback(self):
         original = history.copy()
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
@@ -537,7 +645,7 @@ class ParseReplyTests(unittest.TestCase):
         self.assertEqual(chat.call_count, 3)
         self.assertEqual(
             response.json["reply"],
-            "I'm having trouble finding the right words. Could you try again?",
+            "I hear you. Tell me a little more about what's on your mind.",
         )
         self.assertIn("Ollama returned malformed JSON", "\n".join(logs.output))
         self.assertIn("Ollama returned an empty reply", "\n".join(logs.output))
@@ -547,7 +655,7 @@ class ParseReplyTests(unittest.TestCase):
                 {"role": "user", "content": "I'm ready"},
                 {
                     "role": "assistant",
-                    "content": "I'm having trouble finding the right words. Could you try again?",
+                    "content": "I hear you. Tell me a little more about what's on your mind.",
                 },
             ],
         )
@@ -820,6 +928,11 @@ class ParseReplyTests(unittest.TestCase):
         ):
             self.assertTrue(is_repetitive_reply(duplicate))
 
+    def test_unprompted_all_day_waiting_claim_is_rejected(self):
+        self.assertTrue(is_repetitive_reply(
+            "I've been waiting for you to say that all day."
+        ))
+
     def test_history_is_preserved_as_ordered_user_assistant_pairs(self):
         original = history.copy()
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
@@ -970,6 +1083,12 @@ class ParseReplyTests(unittest.TestCase):
         self.assertIn("gently take the lead", yandere)
         self.assertIn("react with cute mock-serious jealousy", yandere)
         self.assertIn("never make demands about who he may speak to", yandere)
+
+    def test_sleep_and_wife_requests_have_direct_in_character_guidance(self):
+        normalized_prompt = " ".join(SYSTEM_PROMPT.lower().split())
+        self.assertIn("respond to the bedtime invitation", normalized_prompt)
+        self.assertIn("accept warmly and proudly", normalized_prompt)
+        self.assertIn("bedtime invitation with playful enthusiasm", YANDERE_PERSONALITY_PROMPT.lower())
 
     def test_suggestive_flirting_is_exclusive_to_yandere_mode(self):
         casual = CASUAL_PERSONALITY_PROMPT.lower()

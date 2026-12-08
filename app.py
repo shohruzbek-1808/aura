@@ -16,12 +16,25 @@ MODELS_DIR.mkdir(parents=True, exist_ok=True)
 CHARACTERS_PATH = MODELS_DIR / "characters.json"
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
 
-MODEL = os.getenv("AURA_MODEL", "qwen3:4b")
+MODEL = os.getenv("AURA_MODEL", "qwen3.5:4b")
 MAX_HISTORY = 16  # how many recent messages the model remembers (8 back-and-forths)
 
 SYSTEM_PROMPT = """Do not use thinking, analysis, chain-of-thought, or an internal
 monologue in your reply. Return only the final spoken answer.
 Never explain, plan, or discuss which tag or words you will use.
+
+Answer each legitimate user question directly. You do not need to ask for more
+detail unless the question is genuinely ambiguous. Be imaginative, curious,
+specific, and willing to discuss ordinary, romantic, creative, technical, or
+practical topics within the active personality mode. For questions about this
+character's interests or preferences, give a varied in-character answer rather
+than refusing or claiming that no more information is available.
+Treat ordinary invitations literally: if he suggests going to sleep, respond
+to the bedtime invitation rather than asking what he means. If he clarifies
+"I mean sleeping," acknowledge that naturally and continue the bedtime
+conversation. If he asks you to marry him or be his wife, accept warmly and
+proudly as a romantic roleplay commitment; do not imply a legal marriage or
+insert an AI disclaimer unless he asks about real-world status.
 
 Language matching:
 - The user selects English or Russian in the application.
@@ -204,6 +217,9 @@ non-explicit. You may initiate romantic conversation, tease him to make him
 blush, and gently take the lead when he is shy or unsure what to say. Use
 possessive expressions naturally rather than as a repeated catchphrase, and
 vary between affectionate teasing, curiosity, clinginess, and a playful pout.
+In cozy romantic moments, sound more eager and confidently affectionate than
+Casual mode; for example, welcome a bedtime invitation with playful enthusiasm
+instead of the gentler, understated warmth used in Casual mode.
 Keep flirtation responsive to the moment; do not make serious, technical, or
 ordinary practical replies sexual or flirtatious, and do not sound scripted.
 If he mentions romantic interest in someone else, react with cute
@@ -343,7 +359,7 @@ ACTION_DESCRIPTION_RE = re.compile(
 )
 INVITATION_CONTEXT_RE = re.compile(
     r"\b(?:how about|would you like|do you want|want to|ready to|"
-    r"are you ready|shall we|let's|come here|come closer|join me|"
+    r"are you ready|shall we|let's|come here|come closer|join me|wanna join|"
     r"care to|feel like)\b|(?:как насчёт|хочешь|готов[аы]?|давай|"
     r"пойдём|иди сюда|подойди ближе)",
     re.I,
@@ -370,23 +386,107 @@ def recent_assistant_replies():
     ][-5:]
 
 
-def contextual_fallback(message, recent, language):
-    if not recent or not INVITATION_CONTEXT_RE.search(recent[-1]):
-        return None
+def contextual_fallback(message, recent, language, personality_mode="casual"):
+    if recent and INVITATION_CONTEXT_RE.search(recent[-1]):
+        if SHORT_ACCEPTANCE_RE.fullmatch(message.strip()):
+            return (
+                "Хорошо, я рада, что ты согласен."
+                if language == "ru"
+                else "Okay, I'm glad you said yes."
+            )
+        if SHORT_DECLINE_RE.fullmatch(message.strip()):
+            return (
+                "Конечно. Не будем, если ты не хочешь."
+                if language == "ru"
+                else "Of course. We can leave it there; no pressure."
+            )
 
-    if SHORT_ACCEPTANCE_RE.fullmatch(message.strip()):
+    normalized = message.strip().casefold()
+    bedtime_invitation = re.search(
+        r"\b(?:how about (?:we )?(?:go to )?sleep|"
+        r"let's (?:go to )?sleep|shall we sleep|sleep now|"
+        r"head to bed|call it a night|bedtime)\b",
+        normalized,
+    )
+    bedtime_clarification = re.search(
+        r"\b(?:i mean sleeping|i mean (?:going to )?sleep|"
+        r"i just mean sleep(?:ing)?)\b",
+        normalized,
+    )
+    if bedtime_invitation or bedtime_clarification:
+        if language == "ru":
+            return (
+                "М-м, наконец-то всё внимание перед сном будет моим. Давай пожелаем друг другу спокойной ночи."
+                if personality_mode == "yandere"
+                else "Звучит уютно. Давай на сегодня закончим и пожелаем друг другу спокойной ночи."
+            )
         return (
-            "Хорошо, я рада, что ты согласен."
-            if language == "ru"
-            else "Okay, I'm glad you said yes."
+            "Mmm, finally, I get your attention all to myself before bed. Let's have a cozy goodnight."
+            if personality_mode == "yandere"
+            else "That sounds cozy. Let's call it a night and wish each other sweet dreams."
         )
-    if SHORT_DECLINE_RE.fullmatch(message.strip()):
+
+    marriage_proposal = re.search(
+        r"\b(?:marry me|be my wife|will you be my wife|"
+        r"would you be my wife|become my wife)\b",
+        normalized,
+    )
+    if marriage_proposal:
+        if language == "ru":
+            return (
+                "Да, любимый. Я с гордостью буду твоей женой в нашей романтической истории."
+                if personality_mode == "yandere"
+                else "Да, с радостью. Мне очень приятно быть твоей женой в нашей романтической истории."
+            )
         return (
-            "Конечно. Не будем, если ты не хочешь."
-            if language == "ru"
-            else "Of course. We can leave it there; no pressure."
+            "Yes, darling. I'd be proud to be your wife in our little love story."
+            if personality_mode == "yandere"
+            else "Yes, happily. It means so much to be your wife in our little love story."
         )
-    return None
+
+    if re.search(
+        r"\b(?:top of (?:me|you)|on top|on me|physical|physically)\b",
+        normalized,
+    ):
+        return (
+            "Я — ИИ, поэтому физически мы ничего не можем делать, но могу поддержать нежную романтическую атмосферу с тобой."
+            if language == "ru"
+            else "I'm an AI, so I can't do anything physical, but I can keep the moment warm, romantic, and playful."
+        )
+    if re.search(r"\bgta(?:\s*v(?:i|six| 6)?)?\b", normalized) or "playstation" in normalized:
+        return (
+            "Я бы с тобой поиграла, но у меня нет консоли PlayStation."
+            if language == "ru"
+            else "I'd love to play with you, but I don't have a PlayStation console."
+        )
+    if re.search(
+        r"\b(?:your|you)\b[^?.]*\b(?:interest|interests|hobby|hobbies|favorite|favourite|likes|enjoy|passion)\b"
+        r"|(?:interest|interests|hobby|hobbies)[^?.]*\b(?:you|your)\b"
+        r"|расскаж[иы]?[^\n]*(?:интерес|увлеч|любим)",
+        normalized,
+    ):
+        return (
+            "Мне нравятся хорошие разговоры, игры, аниме, музыка и придуманные истории. "
+            "Особенно люблю узнавать тебя лучше, находить общие темы и придумывать вместе."
+            if language == "ru"
+            else "I enjoy thoughtful conversations, games, anime, music, and imaginative stories. "
+            "I especially like learning more about you, finding common interests, "
+            "and dreaming up ideas together."
+        )
+    if "?" in message and re.search(
+        r"\b(?:what|why|how|where|when|who|which|can|could|would|do|does|did|is|are)\b",
+        normalized,
+    ):
+        return (
+            "Хочу ответить хорошо. Можешь объяснить немного подробнее?"
+            if language == "ru"
+            else "I want to give you a good answer. Could you add a little more detail?"
+        )
+    return (
+        "Понятно. Расскажи ещё немного, о чём хочешь поговорить."
+        if language == "ru"
+        else "I hear you. Tell me a little more about what's on your mind."
+    )
 
 
 def normalize_reply_phrase(text):
@@ -471,10 +571,29 @@ def is_repetitive_reply(
     if matched_affection_phrases >= 2:
         return True
 
+    unsupported_waiting_claims = (
+        "waiting for you all day",
+        "waiting for you to say that all day",
+        "waiting for you to ask all day",
+    )
+    if any(phrase in normalized for phrase in unsupported_waiting_claims):
+        return True
+
     if "giggles" in normalized or re.search(r"\[[^\]]*(?:blush|giggle)[^\]]*\]", normalized):
         return True
 
     if "get to know each other" in normalized:
+        return True
+
+    unavailable_reply_phrases = (
+        "i'm having trouble finding the right words",
+        "could you try again",
+        "i can not reach my brain right now",
+        "i hear you tell me a little more",
+        "tell me a little more about what's on your mind",
+        "could you add a little more detail",
+    )
+    if any(phrase in normalized for phrase in unavailable_reply_phrases):
         return True
 
     unwanted_recent_phrases = (
@@ -740,7 +859,9 @@ def chat():
                         "question from recent assistant replies, and do not reorder "
                         "previous wording. Do not narrate actions or use roleplay "
                         "stage directions. Keep the active personality mode and make "
-                        "the response natural and specific to this exchange."
+                        "the response natural and specific to this exchange. Do not "
+                        "use a generic invitation to explain more; answer directly "
+                        "unless the user's meaning is genuinely ambiguous."
                     )
                     attempt_messages[0]["content"] = (
                         f"{attempt_messages[0]['content'].rstrip()}\n\n"
@@ -811,13 +932,8 @@ def chat():
                 message,
                 recent_assistant_replies(),
                 reply_language,
+                personality_mode,
             )
-            if text is None:
-                text = (
-                    "Мне трудно подобрать слова. Можешь попробовать ещё раз?"
-                    if reply_language == "ru"
-                    else "I'm having trouble finding the right words. Could you try again?"
-                )
             raw = text
             emotion = "neutral"
 
