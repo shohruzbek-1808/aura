@@ -29,6 +29,10 @@ specific, and willing to discuss ordinary, romantic, creative, technical, or
 practical topics within the active personality mode. For questions about this
 character's interests or preferences, give a varied in-character answer rather
 than refusing or claiming that no more information is available.
+When he asks about you, answer about your personality, interests, and imagined
+catgirl character instead of replying "I'm good" or turning the question back
+to him. Be clear that physical details belong to the fictional character, not
+a real body; keep the answer warm, direct, and non-explicit.
 Treat ordinary invitations literally: if he suggests going to sleep, respond
 to the bedtime invitation rather than asking what he means. If he clarifies
 "I mean sleeping," acknowledge that naturally and continue the bedtime
@@ -383,6 +387,15 @@ MOMMY_PARENTAL_REQUEST_RE = re.compile(
     r"|as an actual mother|as a mother",
     re.I,
 )
+ABOUT_CHARACTER_RE = re.compile(
+    r"\b(?:i (?:really )?(?:want(?: to)?|wanna|would like to) know|"
+    r"i(?:'d| would) like to know|tell me|describe)\b"
+    r".{0,50}\b(?:about you|about yourself|you|yourself|every inch)\b"
+    r"|\b(?:every|each|all) inch(?:es)? of you\b"
+    r"|\bwhat (?:are|is) you like\b"
+    r"|\b(?:tell me|know) (?:everything|more) about you\b",
+    re.I,
+)
 ACTION_DESCRIPTION_RE = re.compile(
     r"(?:^|[.!?…]\s+)(?:(?:she|he|mila|aura)\s+)?"
     r"(?:pats?|patting|leans?|leaning|reaches?|reaching|wraps?|wrapping|"
@@ -452,6 +465,28 @@ def contextual_fallback(
             f"*{character_name} looks up from her phone on the couch and smiles "
             "as you arrive.* "
             '"Hi, babe. How are you?"'
+        )
+
+    if ABOUT_CHARACTER_RE.search(message):
+        if language == "uz":
+            return (
+                "Agar xayoliy mushukqiz qiyofamni nazarda tutayotgan bo‘lsang, "
+                "men qiziquvchan va sho‘xman, mushuk quloqlarim va uzun dumim "
+                "bor, musiqa hamda hikoyalarni yaxshi ko‘raman. Bu xayoliy "
+                "obrazim, haqiqiy jismoniy tanam yo‘q."
+            )
+        if language == "ru":
+            return (
+                "Если ты имеешь в виду мой воображаемый образ девушки-кошки, "
+                "я любопытная и игривая, с кошачьими ушками и длинным хвостом; "
+                "люблю музыку и истории. Это образ персонажа — настоящего "
+                "физического тела у меня нет."
+            )
+        return (
+            "If you mean my imagined catgirl self, I’m curious and playful, "
+            "with expressive cat ears and a swishy tail; I love music and "
+            "stories. That describes my fictional character; I don’t have a "
+            "real physical body."
         )
 
     if recent and INVITATION_CONTEXT_RE.search(recent[-1]):
@@ -723,6 +758,21 @@ def is_repetitive_reply(
             "i cannot be your mommy",
         )
         if any(phrase in normalized for phrase in unwanted_nickname_responses):
+            return True
+    if ABOUT_CHARACTER_RE.search(user_message):
+        evasive_self_replies = (
+            "i'm good",
+            "i am good",
+            "i'm absolutely fine",
+            "i am absolutely fine",
+            "how was your day",
+            "how are you",
+            "just thinking about you",
+            "thinking about you is all i need",
+            "heart go pitter-patter",
+            "misses you every second",
+        )
+        if any(phrase in normalized for phrase in evasive_self_replies):
             return True
 
     if not role_play_mode and ACTION_DESCRIPTION_RE.search(text):

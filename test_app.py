@@ -831,6 +831,57 @@ class ParseReplyTests(unittest.TestCase):
         self.assertIn("music", response.lower())
         self.assertNotIn("add a little more detail", response.lower())
 
+    def test_contextual_fallback_answers_questions_about_the_character(self):
+        for question in (
+            "i wanna know about you",
+            "i mean every inch of you",
+            "tell me everything about yourself",
+        ):
+            response = contextual_fallback(question, [], "en")
+            self.assertIn("curious and playful", response)
+            self.assertIn("fictional character", response)
+            self.assertNotIn("*", response)
+
+    def test_self_description_questions_reject_evasive_replies(self):
+        evasive_reply = (
+            "I'm good, baby! Just thinking about you makes my heart go "
+            "pitter-patter. How was your day, my dear?"
+        )
+        self.assertTrue(
+            is_repetitive_reply(
+                evasive_reply,
+                user_message="I'm good, but I wanna know about you.",
+            )
+        )
+
+    def test_self_description_question_uses_direct_fallback_after_evasive_drafts(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        evasive_reply = {
+            "message": {
+                "content": (
+                    "I'm good, baby! Just thinking about you makes my heart go "
+                    "pitter-patter. How was your day, my dear?"
+                ),
+            },
+        }
+
+        with patch("app.ollama.chat", return_value=evasive_reply) as chat:
+            response = app.test_client().post(
+                "/chat",
+                json={
+                    "message": "I'm good, but I wanna know about you.",
+                    "language": "en",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(chat.call_count, 3)
+        self.assertIn("curious and playful", response.json["reply"])
+        self.assertIn("fictional character", response.json["reply"])
+        self.assertNotIn("How was your day", response.json["reply"])
+
     def test_contextual_fallback_answers_bedtime_and_wife_proposals_in_each_mode(self):
         casual_bedtime = contextual_fallback(
             "how about we sleep now",
