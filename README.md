@@ -62,7 +62,7 @@ flask run --debug
 
 Ollama must be running in the background while Aura is open. `ollama list` should show `qwen3.5:4b`; run `ollama pull qwen3.5:4b` once if it is missing. You do not need to run `ollama run` to use Aura.
 
-Choose English or Russian from the selector beside the message box. The choice
-is saved in your browser, and replies are text-only with speech playback disabled.
+Choose English, Russian, or Uzbek (Latin script) in Settings. The choice is
+saved in your browser, and replies are text-only with speech playback disabled.
 
 

@@ -324,6 +324,12 @@ body {
   background: rgba(255, 194, 217, 0.1);
 }
 
+.settings-active-badge[data-mode="on"] {
+  border-color: rgba(170, 230, 207, 0.38);
+  color: #b9f1dc;
+  background: rgba(132, 220, 180, 0.1);
+}
+
 .settings-field {
   display: grid;
   gap: 7px;
@@ -359,6 +365,70 @@ body {
   margin-bottom: 0;
   color: rgba(243, 238, 255, 0.48);
   font-size: 0.74rem;
+}
+
+.story-mode-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  color: rgba(243, 238, 255, 0.78);
+  font-size: 0.76rem;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.story-mode-switch {
+  position: relative;
+  flex: none;
+  width: 46px;
+  height: 26px;
+}
+
+.story-mode-switch input {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.story-mode-switch-track {
+  position: absolute;
+  inset: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.story-mode-switch-track::before {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f3eeff;
+  content: "";
+  transition: transform 0.2s;
+}
+
+.story-mode-switch input:checked + .story-mode-switch-track {
+  border-color: rgba(170, 230, 207, 0.48);
+  background: rgba(132, 220, 180, 0.36);
+}
+
+.story-mode-switch input:checked + .story-mode-switch-track::before {
+  transform: translateX(20px);
+}
+
+.story-mode-switch input:focus-visible + .story-mode-switch-track {
+  outline: 2px solid #cdbbff;
+  outline-offset: 3px;
 }
 
 .character-library-grid {
@@ -711,6 +781,14 @@ body {
     rgba(255, 194, 217, 0.22),
     rgba(255, 255, 255, 0.07)
   );
+}
+
+.msg-action-text {
+  display: block;
+  margin: 0 0 4px;
+  color: rgba(243, 238, 255, 0.68);
+  font-size: 0.88em;
+  font-style: italic;
 }
 
 .msg.error {

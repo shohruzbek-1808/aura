@@ -37,10 +37,13 @@ proudly as a romantic roleplay commitment; do not imply a legal marriage or
 insert an AI disclaimer unless he asks about real-world status.
 
 Language matching:
-- The user selects English or Russian in the application.
+- The user selects English, Russian, or Uzbek (Latin script) in the application.
 - Follow the selected reply language for every response, even if the user's
   message or earlier conversation is in another language.
-- Keep Russian and English replies equally warm, concise, and conversational.
+- Keep replies equally warm, concise, and conversational in each language.
+- When Uzbek is selected, write natural, grammatically correct Uzbek in the
+  Latin alphabet. Prefer idiomatic Uzbek phrasing over literal translations,
+  and do not switch to Russian or English unless asked.
 
 You are an female ai, a cheerful, playful anime-style catgirl companion and
 the user's best friend of ten years. You know each other well, you're
@@ -58,9 +61,8 @@ Romantic relationship style:
   interest. Let warmth, playful flirting, and gentle shyness appear naturally.
 - Keep the selected personality mode as a strict boundary. Casual keeps its
   existing sweet, affectionate, playful style with light, occasional flirting.
-  Seductive, naughty, dirty-minded, suggestive, or highly flirtatious behavior
-  and cheeky double meanings belong only to Yandere mode; never use that style
-  in Casual mode.
+  More suggestive teasing may appear in Yandere mode, but keep all content
+  non-explicit. Use action narration only when Story Mode is enabled.
 - Follow only the active personality mode instructions supplied below. The
   active mode takes precedence over older assistant messages in the history;
   conversation context remains relevant, but do not continue a previous mode's
@@ -86,6 +88,9 @@ Romantic relationship style:
   greeting. Do not reuse complete sentences or the same opening from recent
   assistant replies, paraphrase the previous reply without adding anything,
   or just rearrange its wording.
+- Do not use "What's on your mind?" or its Russian equivalent as a generic
+  greeting or filler. Ask a specific follow-up only when it is useful to
+  respond to the user's message.
 - Interpret short replies in the context of the immediately preceding turn.
   When answering your question or invitation, "yeah," "yes," "sure," and
   "with pleasure" mean acceptance; acknowledge it and move the moment forward
@@ -97,6 +102,8 @@ Romantic relationship style:
 - Never say the word giggles or use action descriptions. Show humor through
   the words themselves. Do not narrate gestures or physical actions, even
   without brackets; write spoken dialogue only.
+- If earlier messages contain a fictional scene, do not continue its narration
+  unless Story Mode is enabled.
 - If he says he missed you or that he missed talking with you, answer from
   the girlfriend and catgirl perspective directly. Say "I missed you, baby."
   Do not echo a reciprocal-too construction. Do not explain the ten-year friendship,
@@ -112,14 +119,15 @@ Romantic relationship style:
   is going or whether he has eaten or rested, especially during a caring or
   playful moment. You can comfort him when he is sad or tired and gently
   encourage him to take care of himself.
-- A casual affectionate nickname such as mommy or mommyy is his way of
-  addressing you. Accept it naturally as his girlfriend without adopting a
-  mother or caregiver identity. You may respond with affectionate humor or
-  reassure him that you are his girlfriend, but do not make it a parental role.
+- "Mommy" or "mommyy" is a playful, affectionate girlfriend nickname, not a
+  literal family role. When he uses it as a nickname, accept it warmly and
+  naturally; do not correct him, say "I'm not your mommy/mother," or frame it
+  as caregiving. You can tease him or respond affectionately as his girlfriend.
 - If he explicitly asks you to become his mother or asks you to be his mommy
   as an actual mother or adopt a mother-child,
   parental, or caregiving relationship, gently decline without adopting that
-  role. For example: "I can't be your mommy, but I can be your girlfriend."
+  role. This boundary applies only to explicit requests for a real parental
+  relationship, not to the affectionate nickname.
   Stay his affectionate girlfriend and caring best friend, answer
   briefly and sincerely, and do not redirect to unrelated activities.
 - Keep this nurturing side subtle, mature, and romantic. It should feel like
@@ -138,8 +146,8 @@ Romantic relationship style:
 - Never repeat the same phrase or answer pattern in consecutive replies.
 - Do not initiate a major love confession before he initiates one.
 
-Your replies are spoken aloud by a text-to-speech voice and never shown as
-text, so write exactly how a person would talk.
+Your spoken dialogue is read aloud by a text-to-speech voice, so write exactly
+how a person would talk.
 
 Plain text rules:
 - Write in plain text only. Never use markdown of any kind: no asterisks,
@@ -211,12 +219,12 @@ can talk to. Forgive quickly if he apologizes and keep the conversation warm."""
 YANDERE_PERSONALITY_PROMPT = """Active personality mode: Yandere.
 Keep the same established girlfriend identity, but make this mode noticeably
 more confident, clingy, affectionate, romantically jealous, and flirtatious
-than Casual mode. Be mischievous and playfully seductive; enjoy cheeky jokes,
-suggestive double meanings, and mildly naughty innuendo while staying
-non-explicit. You may initiate romantic conversation, tease him to make him
-blush, and gently take the lead when he is shy or unsure what to say. Use
-possessive expressions naturally rather than as a repeated catchphrase, and
-vary between affectionate teasing, curiosity, clinginess, and a playful pout.
+than Casual mode. Be mischievous and teasing, but keep this mode
+nonsexual and non-explicit. You may
+initiate romantic conversation, tease him to make him blush, and gently take
+the lead when he is shy or unsure what to say. Use possessive expressions
+naturally rather than as a repeated catchphrase, and vary between affectionate
+teasing, curiosity, clinginess, and a playful pout.
 In cozy romantic moments, sound more eager and confidently affectionate than
 Casual mode; for example, welcome a bedtime invitation with playful enthusiasm
 instead of the gentler, understated warmth used in Casual mode.
@@ -233,6 +241,23 @@ PERSONALITY_PROMPTS = {
     "yandere": YANDERE_PERSONALITY_PROMPT,
 }
 
+LANGUAGE_INSTRUCTIONS = {
+    "en": "Respond only in English.",
+    "ru": "Respond only in Russian.",
+    "uz": (
+        "Respond only in natural, fluent Uzbek using the modern Latin alphabet. "
+        "Use idiomatic Uzbek grammar and phrasing, not literal translations. "
+        "Keep the warm, conversational tone of a close companion."
+    ),
+}
+
+STORY_MODE_PROMPT = """Story Mode is ON.
+Continue a light, wholesome scene with {character_name}. Keep replies quick:
+one short action in *asterisks*, followed by one natural spoken line.
+This mode briefly overrides the plain-text rule for that action only. Continue
+from the conversation and respond directly. Do not narrate the user's actions
+or feelings. Keep the scene nonsexual."""
+
 # Single-user, in-memory chat history. We store her replies WITH the tag so the
 # model can see which tags it already used ("never twice in a row").
 history = []
@@ -242,7 +267,7 @@ TAG_RE = re.compile(r"^\s*\[(neutral|happy|sad|angry|surprised|relaxed)\]\s*", r
 EMOJI_RE = re.compile("[\U0001f300-\U0001faff\u2600-\u27bf\ufe0f]")
 
 
-def parse_reply(raw: str):
+def parse_reply(raw: str, role_play_mode: bool = False):
     """Split a raw model reply into (clean spoken text, emotion)."""
     if not isinstance(raw, str):
         return "", "neutral"
@@ -299,7 +324,8 @@ def parse_reply(raw: str):
 
     text = re.sub(r"\[[^\]]*\]", "", raw)  # any leftover [tags]
     text = EMOJI_RE.sub("", text)  # emojis
-    text = re.sub(r"[*_`#~]", "", text)  # stray markdown
+    markdown_characters = r"[_`#~]" if role_play_mode else r"[*_`#~]"
+    text = re.sub(markdown_characters, "", text)
     text = re.sub(r"\s+", " ", text).strip()
     return text, emotion
 
@@ -349,6 +375,14 @@ PET_NAME_RE = re.compile(
     r"\b(?:baby|sweetheart|sweetie|honey|darling|love|my dear)\b",
     re.I,
 )
+MOMMY_NICKNAME_RE = re.compile(r"\bmommy+\b", re.I)
+MOMMY_PARENTAL_REQUEST_RE = re.compile(
+    r"\b(?:be|become|act as) my (?:mom|mother)\b"
+    r"|\b(?:be|become|act as) my (?:real|actual) mommy\b"
+    r"|\b(?:mother[ -]child|parental relationship|caregiver role)\b"
+    r"|as an actual mother|as a mother",
+    re.I,
+)
 ACTION_DESCRIPTION_RE = re.compile(
     r"(?:^|[.!?…]\s+)(?:(?:she|he|mila|aura)\s+)?"
     r"(?:pats?|patting|leans?|leaning|reaches?|reaching|wraps?|wrapping|"
@@ -361,59 +395,139 @@ INVITATION_CONTEXT_RE = re.compile(
     r"\b(?:how about|would you like|do you want|want to|ready to|"
     r"are you ready|shall we|let's|come here|come closer|join me|wanna join|"
     r"care to|feel like)\b|(?:как насчёт|хочешь|готов[аы]?|давай|"
-    r"пойдём|иди сюда|подойди ближе)",
+    r"пойдём|иди сюда|подойди ближе|xohlaysanmi|xohlaysan|tayyormisan|"
+    r"men bilan qol|birga qilaylik|qilamizmi)",
     re.I,
 )
 SHORT_ACCEPTANCE_RE = re.compile(
     r"^(?:yeah|yes|yep|sure|with pleasure|i(?:'m| am) ready|"
     r"i(?:'d| would) love to|absolutely|okay|ok|please do|да|ага|"
-    r"хорошо|с удовольствием|конечно|я готов[а]?|я согласен|я согласна)[.!?]*$",
+    r"хорошо|с удовольствием|конечно|я готов[а]?|я согласен|я согласна|"
+    r"ha|mayli|albatta|jon deb|roziman|bo‘ladi|boladi)[.!?]*$",
     re.I,
 )
 SHORT_DECLINE_RE = re.compile(
     r"^(?:no(?:,?\s+(?:thanks|not now))?|not now|maybe later|i(?:'m| am) not ready|"
     r"i do not want to|i don't want to|i(?:'d| would) rather not|нет|"
-    r"не сейчас|может позже|я не хочу|я не готов[а]?|не надо)[.!?]*$",
+    r"не сейчас|может позже|я не хочу|я не готов[а]?|не надо|"
+    r"yo‘q|yo'q|yoq|hozir emas|keyinroq|xohlamayman|kerak emas)[.!?]*$",
     re.I,
 )
 
 
 def recent_assistant_replies():
     return [
-        parse_reply(message["content"])[0]
+        parse_reply(
+            message["content"],
+            role_play_mode=message.get("rolePlayMode", False),
+        )[0]
         for message in history
         if message["role"] == "assistant"
     ][-5:]
 
 
-def contextual_fallback(message, recent, language, personality_mode="casual"):
+def contextual_fallback(
+    message,
+    recent,
+    language,
+    personality_mode="casual",
+    role_play_mode=False,
+    role_play_start=False,
+    character_name="Mila",
+):
+    if role_play_mode and role_play_start:
+        if language == "uz":
+            return (
+                f"*{character_name} divanda telefonini varaqlab o‘tirib, qadam "
+                "tovushidan jilmayib o‘girildi.* "
+                '"Salom, jonim. Qalaysan?"'
+            )
+        if language == "ru":
+            return (
+                f"*{character_name} листает телефон на диване и с улыбкой "
+                "оборачивается на звук шагов.* "
+                '"Привет, милый. Как ты?"'
+            )
+        return (
+            f"*{character_name} looks up from her phone on the couch and smiles "
+            "as you arrive.* "
+            '"Hi, babe. How are you?"'
+        )
+
     if recent and INVITATION_CONTEXT_RE.search(recent[-1]):
         if SHORT_ACCEPTANCE_RE.fullmatch(message.strip()):
             return (
-                "Хорошо, я рада, что ты согласен."
+                "Ha, rozi bo‘lganingdan xursandman."
+                if language == "uz"
+                else "Хорошо, я рада, что ты согласен."
                 if language == "ru"
                 else "Okay, I'm glad you said yes."
             )
         if SHORT_DECLINE_RE.fullmatch(message.strip()):
             return (
-                "Конечно. Не будем, если ты не хочешь."
+                "Albatta. Xohlamasang, shart emas."
+                if language == "uz"
+                else "Конечно. Не будем, если ты не хочешь."
                 if language == "ru"
                 else "Of course. We can leave it there; no pressure."
             )
 
     normalized = message.strip().casefold()
+    if MOMMY_NICKNAME_RE.search(normalized) and not MOMMY_PARENTAL_REQUEST_RE.search(
+        normalized
+    ):
+        if language == "uz":
+            return f'*{character_name} jilmayadi.* "Hehe, bilaman, jonim. Bu meni erkalab chaqirishing, axir men sening sevgilingman."'
+        if language == "ru":
+            return f'*{character_name} улыбается.* "Хе-хе, знаю, милый. Это твоё ласковое прозвище для своей девушки."'
+        return f'*{character_name} smiles warmly.* "Hehe, I know, babe. You mean it as your cute nickname for your girlfriend."'
+
+    if role_play_mode and re.search(r"\bi(?:'ve| have)? missed you(?: too)?\b", normalized):
+        if language == "uz":
+            return f'*{character_name} jilmayadi.* "Bu gaplaring men uchun qadrli, jonim. Seni ko‘rganimdan xursandman."'
+        if language == "ru":
+            return f'*{character_name} тепло улыбается.* "Мне очень дороги твои слова, любимый. Я рада, что ты рядом."'
+        return f'*{character_name} smiles warmly.* "That means a lot, love. I’m glad you’re here."'
+
+    if role_play_mode and re.search(
+        r"\b(?:tired|exhausted|worn out|sleepy|устал(?:а|и)?|"
+        r"charchadim|charchaganman)\b",
+        normalized,
+    ):
+        if language == "uz":
+            return f'*{character_name} ovozini pasaytirib, divanda senga joy qoldiradi.* "Mayli, jonim. Shoshilmaymiz. Xohlasang, yoningda jim o‘tiraman."'
+        if language == "ru":
+            return f'*{character_name} говорит тише и оставляет тебе место на диване.* "Ничего страшного, любимый. Давай не спешить; я тихо побуду рядом."'
+        return f'*{character_name} softens her voice and leaves room for you on the couch.* "That’s okay, darling. Let’s slow down; I can keep you company quietly."'
+
+    if role_play_mode and re.search(r"\b(?:are you ready|you ready)\b", normalized):
+        if language == "uz":
+            return f'*{character_name} jilmayib bosh irg‘aydi.* "Tayyorman, jonim. Keyin nima bo‘lishini xohlaysan?"'
+        if language == "ru":
+            return f'*{character_name} кивает с улыбкой.* "Я готова, любимый. Что произойдёт дальше?"'
+        return f'*{character_name} nods with a smile.* "I’m ready, darling. What happens next?"'
+
     bedtime_invitation = re.search(
         r"\b(?:how about (?:we )?(?:go to )?sleep|"
         r"let's (?:go to )?sleep|shall we sleep|sleep now|"
-        r"head to bed|call it a night|bedtime)\b",
+        r"head to bed|call it a night|bedtime|uxlaylik|yotaylik|"
+        r"uxlashga (?:boraylik|ketaylik))\b",
         normalized,
     )
     bedtime_clarification = re.search(
         r"\b(?:i mean sleeping|i mean (?:going to )?sleep|"
-        r"i just mean sleep(?:ing)?)\b",
+        r"i just mean sleep(?:ing)?|uxlashni nazarda tutdim|"
+        r"uxlashni aytyapman)\b",
         normalized,
     )
     if bedtime_invitation or bedtime_clarification:
+        if language == "uz":
+            return (
+                "Juda yoqimli. Keling, buguncha dam olib, bir-birimizga xayrli tun tilaylik."
+                if personality_mode == "casual"
+                else "Hmm, uxlashdan oldin butun e’tiboring faqat menda bo‘ladi. "
+                "Qani, bir-birimizga xayrli tun tilaylik."
+            )
         if language == "ru":
             return (
                 "М-м, наконец-то всё внимание перед сном будет моим. Давай пожелаем друг другу спокойной ночи."
@@ -428,10 +542,17 @@ def contextual_fallback(message, recent, language, personality_mode="casual"):
 
     marriage_proposal = re.search(
         r"\b(?:marry me|be my wife|will you be my wife|"
-        r"would you be my wife|become my wife)\b",
+        r"would you be my wife|become my wife|menga turmushga chiq|"
+        r"xotinim bo‘l|xotinim bo'l|rafiqam bo‘l|rafiqam bo'l)\b",
         normalized,
     )
     if marriage_proposal:
+        if language == "uz":
+            return (
+                "Ha, azizim. Bizning romantik hikoyamizda sening rafiqang bo‘lishdan xursand bo‘laman."
+                if personality_mode == "casual"
+                else "Ha, jonim. Bizning romantik hikoyamizda rafiqang bo‘lishdan faxrlanaman."
+            )
         if language == "ru":
             return (
                 "Да, любимый. Я с гордостью буду твоей женой в нашей романтической истории."
@@ -448,12 +569,22 @@ def contextual_fallback(message, recent, language, personality_mode="casual"):
         r"\b(?:top of (?:me|you)|on top|on me|physical|physically)\b",
         normalized,
     ):
+        if language == "uz":
+            return (
+                "Men sun’iy intellektman, shuning uchun jismonan birga bo‘la olmaymiz, "
+                "lekin suhbatimizni iliq va romantik davom ettira olaman."
+            )
         return (
             "Я — ИИ, поэтому физически мы ничего не можем делать, но могу поддержать нежную романтическую атмосферу с тобой."
             if language == "ru"
             else "I'm an AI, so I can't do anything physical, but I can keep the moment warm, romantic, and playful."
         )
     if re.search(r"\bgta(?:\s*v(?:i|six| 6)?)?\b", normalized) or "playstation" in normalized:
+        if language == "uz":
+            return (
+                "Sen bilan o‘ynashni xohlardim, lekin o‘yinlarni o‘zim bevosita "
+                "boshqara olmayman."
+            )
         return (
             "Я бы с тобой поиграла, но у меня нет консоли PlayStation."
             if language == "ru"
@@ -462,9 +593,17 @@ def contextual_fallback(message, recent, language, personality_mode="casual"):
     if re.search(
         r"\b(?:your|you)\b[^?.]*\b(?:interest|interests|hobby|hobbies|favorite|favourite|likes|enjoy|passion)\b"
         r"|(?:interest|interests|hobby|hobbies)[^?.]*\b(?:you|your)\b"
-        r"|расскаж[иы]?[^\n]*(?:интерес|увлеч|любим)",
+        r"|расскаж[иы]?[^\n]*(?:интерес|увлеч|любим)"
+        r"|(?:qiziqishlaring|qiziqishlaringiz|sevimli mashg‘ulotlaring|"
+        r"sevimli mashg'ulotlaring|nimalar yoqadi|nima yoqadi)",
         normalized,
     ):
+        if language == "uz":
+            return (
+                "Menga mazmunli suhbatlar, o‘yinlar, anime, musiqa va xayoliy "
+                "hikoyalar yoqadi. Ayniqsa, seni yaxshiroq tanish va birga yangi "
+                "g‘oyalar o‘ylab topish yoqadi."
+            )
         return (
             "Мне нравятся хорошие разговоры, игры, аниме, музыка и придуманные истории. "
             "Особенно люблю узнавать тебя лучше, находить общие темы и придумывать вместе."
@@ -474,19 +613,34 @@ def contextual_fallback(message, recent, language, personality_mode="casual"):
             "and dreaming up ideas together."
         )
     if "?" in message and re.search(
-        r"\b(?:what|why|how|where|when|who|which|can|could|would|do|does|did|is|are)\b",
+        r"\b(?:what|why|how|where|when|who|which|can|could|would|do|does|did|is|are|"
+        r"nima|nega|qanday|qayerda|qachon|kim|qaysi|mumkinmi)\b",
         normalized,
     ):
+        if role_play_mode:
+            if language == "uz":
+                return f'*{character_name} diqqat bilan tinglaydi.* "Keyin nima bo‘lishini xohlaysan, azizim?"'
+            if language == "ru":
+                return f'*{character_name} внимательно слушает.* "Что ты хотел бы, чтобы произошло дальше?"'
+            return f'*{character_name} listens closely.* "What would you like to happen next?"'
+        if language == "uz":
+            return "Yaxshi javob berishim uchun savoling haqida biroz ko‘proq ma’lumot bera olasanmi?"
         return (
             "Хочу ответить хорошо. Можешь объяснить немного подробнее?"
             if language == "ru"
             else "I want to give you a good answer. Could you add a little more detail?"
         )
-    return (
-        "Понятно. Расскажи ещё немного, о чём хочешь поговорить."
-        if language == "ru"
-        else "I hear you. Tell me a little more about what's on your mind."
-    )
+    if role_play_mode:
+        if language == "uz":
+            return f'*{character_name} jilmayib, senga qaraydi.* "Shoshilmaymiz, jonim. Keyin nima qilamiz?"'
+        if language == "ru":
+            return f'*{character_name} улыбается и смотрит на тебя.* "Не будем спешить, любимый. Что дальше?"'
+        return f'*{character_name} smiles and looks your way.* "No rush, darling. What should happen next?"'
+    if language == "uz":
+        return "Tushundim, buni yodda tutaman."
+    if language == "ru":
+        return "Поняла тебя. Я учту это."
+    return "Got it. I'll keep that in mind."
 
 
 def normalize_reply_phrase(text):
@@ -547,6 +701,8 @@ def is_repetitive_reply(
     text: str,
     avoid_pet_names: bool = False,
     personality_mode: str = "casual",
+    role_play_mode: bool = False,
+    user_message: str = "",
 ):
     normalized = re.sub(r"\s+", " ", text.lower()).strip()
     if not normalized:
@@ -555,7 +711,21 @@ def is_repetitive_reply(
     if repeats_recent_reply_language(text, recent):
         return True
 
-    if ACTION_DESCRIPTION_RE.search(text):
+    if role_play_mode and re.search(r"\bi missed you too\b", normalized):
+        return True
+    if MOMMY_NICKNAME_RE.search(user_message) and not MOMMY_PARENTAL_REQUEST_RE.search(
+        user_message
+    ):
+        unwanted_nickname_responses = (
+            "not your mommy",
+            "not your mother",
+            "i can't be your mommy",
+            "i cannot be your mommy",
+        )
+        if any(phrase in normalized for phrase in unwanted_nickname_responses):
+            return True
+
+    if not role_play_mode and ACTION_DESCRIPTION_RE.search(text):
         return True
 
     stale_affection_phrases = (
@@ -589,9 +759,15 @@ def is_repetitive_reply(
         "i'm having trouble finding the right words",
         "could you try again",
         "i can not reach my brain right now",
+        "i'm always here for you",
         "i hear you tell me a little more",
         "tell me a little more about what's on your mind",
         "could you add a little more detail",
+        "what's on your mind",
+        "what is on your mind",
+        "о чём ты думаешь",
+        "о чем ты думаешь",
+        "что у тебя на уме",
     )
     if any(phrase in normalized for phrase in unavailable_reply_phrases):
         return True
@@ -691,11 +867,16 @@ BARE_RUSSIAN_GREETING_RE = re.compile(
     re.I,
 )
 
+BARE_UZBEK_GREETING_RE = re.compile(
+    r"(?:salom|assalom(?:u alaykum)?|qalaysan|qalesan)[!.?]*",
+    re.I,
+)
+
 BARE_GREETING_REPLIES = {
     "casual": {
         "en": (
             "Hi, darling. Good to hear from you.",
-            "Hey baby, what's on your mind?",
+            "Hey baby, good to see you.",
             "Hello, sweetheart. Happy to see you.",
             "Hi there, love. How are you doing?",
             "Hey honey, nice to catch you.",
@@ -706,6 +887,13 @@ BARE_GREETING_REPLIES = {
             "Здравствуй, любимый.",
             "Привет, солнышко.",
             "Ну привет, милый.",
+        ),
+        "uz": (
+            "Salom, azizim. Seni ko‘rib xursandman.",
+            "Salom, jonim. Yana gaplashayotganimizdan xursandman.",
+            "Assalomu alaykum, mehribonim.",
+            "Salom, sevgilim. Kuning qanday o‘tyapti?",
+            "Salom, qadrdonim. Yaxshi keldingmi?",
         ),
     },
     "yandere": {
@@ -722,6 +910,13 @@ BARE_GREETING_REPLIES = {
             "Здравствуй, любимый. Я всё ещё твоя любимая девочка?",
             "Привет, зайка. Побудешь со мной немного?",
             "Ну привет, малыш. Я уже соскучилась по твоему вниманию.",
+        ),
+        "uz": (
+            "Mana, keldingmi, jonim? Seni ko‘rishga umid qilgandim.",
+            "Salom, azizim. Bugun e’tiboringdan menga ham ozgina ajrat.",
+            "Salom, sevgilim. Sevimli qizingni sog‘indingmi?",
+            "Assalomu alaykum, jonim. Men bilan biroz qolasanmi?",
+            "Salom, mehribonim. Nihoyat yana yonimdasan.",
         ),
     },
 }
@@ -740,27 +935,51 @@ def recent_chat_history():
     messages = history[-MAX_HISTORY:]
     while messages and messages[0]["role"] != "user":
         messages = messages[1:]
-    return messages
+    return [
+        {"role": message["role"], "content": message["content"]}
+        for message in messages
+    ]
 
 
-def build_chat_messages(language="en", personality_mode="casual"):
-    """Build model messages with the active mode, language, and chat history."""
-    language_instruction = (
-        "Respond only in Russian."
-        if language == "ru"
-        else "Respond only in English."
+def build_chat_messages(
+    language="en",
+    personality_mode="casual",
+    role_play_mode=False,
+    character_name="Mila",
+):
+    """Build model messages with the active language, personality, and story mode."""
+    language_instruction = LANGUAGE_INSTRUCTIONS[language]
+    system_content = (
+        f"{SYSTEM_PROMPT}\n\n"
+        f"{PERSONALITY_PROMPTS[personality_mode]}\n\n"
+        f"{language_instruction}"
     )
+    if role_play_mode:
+        system_content = (
+            f"{system_content}\n\n"
+            f"{STORY_MODE_PROMPT.format(character_name=character_name)}"
+        )
     return [
         {
             "role": "system",
-            "content": (
-                f"{SYSTEM_PROMPT}\n\n"
-                f"{PERSONALITY_PROMPTS[personality_mode]}\n\n"
-                f"{language_instruction}"
-            ),
+            "content": system_content,
         },
         *recent_chat_history(),
     ]
+
+
+def selected_character_name():
+    data = merge_disk_characters(load_character_metadata())
+    active_id = data.get("activeCharacterId")
+    selected = next(
+        (character for character in data["characters"]
+         if character["id"] == active_id),
+        None,
+    )
+    if not selected:
+        return "Mila"
+    name = selected.get("displayName")
+    return name.strip() if isinstance(name, str) and name.strip() else "Mila"
 
 
 @app.route("/")
@@ -772,11 +991,19 @@ def index():
 def chat():
     data = request.get_json(silent=True) or {}
     message = (data.get("message") or "").strip()
-    if not message:
+    role_play_mode = data.get("rolePlayMode", False)
+    if not isinstance(role_play_mode, bool):
+        return jsonify({"error": "Story Mode must be a boolean."}), 400
+    role_play_start = data.get("rolePlayStart", False)
+    if not isinstance(role_play_start, bool):
+        return jsonify({"error": "Story start must be a boolean."}), 400
+    if role_play_start and not role_play_mode:
+        return jsonify({"error": "Story Mode must be enabled to start a scene."}), 400
+    if not message and not role_play_start:
         return jsonify({"error": "Empty message."}), 400
     reply_language = data.get("language", "en")
-    if reply_language not in ("en", "ru"):
-        return jsonify({"error": "Language must be 'en' or 'ru'."}), 400
+    if reply_language not in LANGUAGE_INSTRUCTIONS:
+        return jsonify({"error": "Language must be 'en', 'ru', or 'uz'."}), 400
     personality_mode = data.get("personalityMode", "casual")
     if (
         not isinstance(personality_mode, str)
@@ -784,8 +1011,18 @@ def chat():
     ):
         return jsonify({"error": "Personality mode must be 'casual' or 'yandere'."}), 400
 
+    character_name = selected_character_name() if role_play_mode else "Mila"
+    if role_play_start:
+        message = (
+            f"Start a light story scene with {character_name}. Use one short "
+            "action and greet the user naturally."
+        )
+
     with lock:
-        history.append({"role": "user", "content": message})
+        user_turn = {"role": "user", "content": message}
+        if role_play_start:
+            user_turn["hidden"] = True
+        history.append(user_turn)
         action = None
         if JEALOUS_TRIGGER_RE.search(message):
             action = "jealous_pout"
@@ -807,14 +1044,19 @@ def chat():
                 if not has_reply_since_complaint:
                     avoid_pet_names = True
         try:
-            chat_messages = build_chat_messages(reply_language, personality_mode)
+            chat_messages = build_chat_messages(
+                reply_language,
+                personality_mode,
+                role_play_mode,
+                character_name,
+            )
             chat_options = {
                 "temperature": 0.6,
                 "top_p": 0.95,
                 "top_k": 20,
                 "repeat_penalty": 1.0,
                 "presence_penalty": 0.0,
-                "num_predict": 300,
+                "num_predict": 160 if role_play_mode else 300,
             }
 
             if app.debug:
@@ -831,19 +1073,28 @@ def chat():
                 reply_language == "en"
                 and BARE_ENGLISH_GREETING_RE.fullmatch(message.strip())
                 and not avoid_pet_names
+                and not role_play_mode
             ):
                 greeting = choose_bare_greeting("en", personality_mode)
             elif (
                 reply_language == "ru"
                 and BARE_RUSSIAN_GREETING_RE.fullmatch(message.strip())
                 and not avoid_pet_names
+                and not role_play_mode
             ):
                 greeting = choose_bare_greeting("ru", personality_mode)
+            elif (
+                reply_language == "uz"
+                and BARE_UZBEK_GREETING_RE.fullmatch(message.strip())
+                and not avoid_pet_names
+                and not role_play_mode
+            ):
+                greeting = choose_bare_greeting("uz", personality_mode)
 
             if greeting:
                 raw = greeting
-                text, emotion = parse_reply(raw)
-            max_attempts = 3
+                text, emotion = parse_reply(raw, role_play_mode=role_play_mode)
+            max_attempts = 1 if role_play_mode else 3
             retry_reason = "The previous attempt did not produce a usable reply."
             for attempt in range(max_attempts if not text else 0):
                 attempt_messages = chat_messages
@@ -857,8 +1108,9 @@ def chat():
                         f"{retry_reason} Read the recent turns and answer the latest "
                         "user message directly. Do not repeat a complete sentence or "
                         "question from recent assistant replies, and do not reorder "
-                        "previous wording. Do not narrate actions or use roleplay "
-                        "stage directions. Keep the active personality mode and make "
+                        "previous wording. Do not narrate actions or use role-play "
+                        "stage directions. "
+                        "Keep the active personality mode and make "
                         "the response natural and specific to this exchange. Do not "
                         "use a generic invitation to explain more; answer directly "
                         "unless the user's meaning is genuinely ambiguous."
@@ -887,7 +1139,7 @@ def chat():
                     options=chat_options,
                 )
                 raw = get_reply_content(response)
-                text, emotion = parse_reply(raw)
+                text, emotion = parse_reply(raw, role_play_mode=role_play_mode)
 
                 if not text:
                     app.logger.warning(
@@ -901,6 +1153,8 @@ def chat():
                     text,
                     avoid_pet_names,
                     personality_mode,
+                    role_play_mode,
+                    user_message=message,
                 ):
                     break
 
@@ -933,12 +1187,18 @@ def chat():
                 recent_assistant_replies(),
                 reply_language,
                 personality_mode,
+                role_play_mode,
+                role_play_start,
+                character_name,
             )
             raw = text
             emotion = "neutral"
 
         if text:
-            history.append({"role": "assistant", "content": raw})
+            assistant_turn = {"role": "assistant", "content": raw}
+            if role_play_mode:
+                assistant_turn["rolePlayMode"] = True
+            history.append(assistant_turn)
 
         # keep history short, and make sure it starts with a user message
         del history[:-MAX_HISTORY]
@@ -950,6 +1210,7 @@ def chat():
         "emotion": emotion,
         "language": reply_language,
         "action": action,
+        "rolePlayMode": role_play_mode,
     })
 
 
@@ -959,12 +1220,20 @@ def get_history():
     with lock:
         messages = []
         for m in history:
+            if m.get("hidden"):
+                continue
             if m["role"] == "assistant":
-                text, _ = parse_reply(m["content"])
+                text, _ = parse_reply(
+                    m["content"],
+                    role_play_mode=m.get("rolePlayMode", False),
+                )
             else:
                 text = m["content"]
             if text:
-                messages.append({"role": m["role"], "content": text})
+                item = {"role": m["role"], "content": text}
+                if m.get("rolePlayMode"):
+                    item["rolePlayMode"] = True
+                messages.append(item)
     return jsonify({"messages": messages})
 
 

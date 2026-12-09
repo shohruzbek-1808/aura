@@ -67,6 +67,7 @@
               <select id="language-select" aria-label="Response language">
                 <option value="en">English</option>
                 <option value="ru">Русский</option>
+                <option value="uz">O'zbekcha</option>
               </select>
             </label>
           </section>
@@ -89,6 +90,27 @@
             </label>
             <p id="personality-mode-description" class="settings-mode-description">
               Sweet, affectionate, playful, and caring.
+            </p>
+          </section>
+
+          <section class="settings-section" aria-labelledby="story-mode-settings-title">
+            <div class="settings-section-heading">
+              <div>
+                <span class="settings-section-kicker">Storytelling</span>
+                <h3 id="story-mode-settings-title">Story mode</h3>
+              </div>
+              <span id="story-mode-status" class="settings-active-badge" data-mode="off">Off</span>
+            </div>
+            <p>Continue a light, quick scene with your selected character.</p>
+            <label class="story-mode-toggle" for="story-mode">
+              <span>Enable Story Mode</span>
+              <span class="story-mode-switch">
+                <input id="story-mode" type="checkbox" role="switch" aria-label="Story mode" />
+                <span class="story-mode-switch-track" aria-hidden="true"></span>
+              </span>
+            </label>
+            <p id="story-mode-description" class="settings-mode-description">
+              Off. She’ll reply normally.
             </p>
           </section>
 

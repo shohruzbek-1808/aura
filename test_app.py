@@ -101,10 +101,23 @@ class ParseReplyTests(unittest.TestCase):
             'id="character-import-modal"', 1
         )[0]
         self.assertIn('id="language-select"', settings_markup)
+        self.assertIn('<option value="uz">O\'zbekcha</option>', settings_markup)
         self.assertIn('id="personality-mode"', settings_markup)
+        self.assertIn('id="story-mode"', settings_markup)
+        self.assertIn('id="story-mode-status"', settings_markup)
+        self.assertNotIn("Safe Mode", settings_markup)
         self.assertIn('id="character-library-grid"', settings_markup)
+        css = Path("static/css/style.css").read_text(encoding="utf-8")
+        self.assertIn("msg-action-text", css)
         self.assertNotIn('id="language-select"', html.split('id="prompt-form"', 1)[1])
         self.assertIn("settingsTrigger.addEventListener(\"click\", openSettingsPanel)", script)
+        self.assertIn("localStorage.setItem(STORY_MODE_STORAGE_KEY", script)
+        self.assertNotIn("safeMode", script)
+        self.assertIn('"uz-UZ"', script)
+        self.assertIn('"Xabar yozing..."', script)
+        self.assertIn("rolePlayMode: storyModeToggle.checked", script)
+        self.assertNotIn("safeMode", script)
+        self.assertIn("rolePlayStart: true", script)
         self.assertIn('event.key !== "Escape"', script)
         self.assertIn("loadCharacterLibrary(false)", script)
 
@@ -151,6 +164,269 @@ class ParseReplyTests(unittest.TestCase):
     def test_selected_reply_language_is_included_in_system_prompt(self):
         self.assertIn("Respond only in Russian.", build_chat_messages("ru")[0]["content"])
         self.assertIn("Respond only in English.", build_chat_messages("en")[0]["content"])
+        self.assertIn(
+            "Respond only in natural, fluent Uzbek using the modern Latin alphabet.",
+            build_chat_messages("uz")[0]["content"],
+        )
+
+    def test_story_mode_is_opt_in_and_uses_selected_character_name(self):
+        ordinary = build_chat_messages("en", "casual")[0]["content"]
+        story = build_chat_messages(
+            "en",
+            "casual",
+            role_play_mode=True,
+            character_name="Mia",
+        )[0]["content"]
+
+        self.assertNotIn("Story Mode is ON.", ordinary)
+        self.assertIn("Story Mode is ON.", story)
+        self.assertIn("Continue a light, wholesome scene with Mia", story)
+        self.assertIn("one short action in *asterisks*", story)
+        self.assertIn("Keep the scene nonsexual", story)
+
+    def test_story_start_uses_selected_character_and_hides_internal_prompt(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        model_reply = (
+            '{"emotion":"happy","reply":"*Mia settles onto the living-room couch, smoothing the blanket across her knees. '
+            'She sets her phone aside and glances toward the rain tapping softly at the window.* '
+            '\\"Hi, babe. How are you?\\""}'
+        )
+
+        with patch("app.selected_character_name", return_value="Mia"):
+            with patch(
+                "app.ollama.chat",
+                return_value={"message": {"content": model_reply}},
+            ) as chat:
+                response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "",
+                        "language": "en",
+                        "personalityMode": "casual",
+                        "rolePlayMode": True,
+                        "rolePlayStart": True,
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json["rolePlayMode"])
+        self.assertEqual(
+            response.json["reply"],
+            "*Mia settles onto the living-room couch, smoothing the blanket across her knees. "
+            "She sets her phone aside and glances toward the rain tapping softly at the window.* "
+            "\"Hi, babe. How are you?\"",
+        )
+        self.assertIn(
+            "Continue a light, wholesome scene with Mia",
+            chat.call_args.kwargs["messages"][0]["content"],
+        )
+        self.assertTrue(history[0]["hidden"])
+        self.assertTrue(history[1]["rolePlayMode"])
+
+        restored = app.test_client().get("/history").json["messages"]
+        self.assertEqual(len(restored), 1)
+        self.assertEqual(restored[0]["content"], response.json["reply"])
+        self.assertTrue(restored[0]["rolePlayMode"])
+
+        with patch(
+            "app.ollama.chat",
+            return_value={
+                "message": {
+                    "content": (
+                        '{"emotion":"happy","reply":"*Mia leans back against the couch, letting her shoulders relax. '
+                        'She studies your expression while the soft room light settles around you both in the quiet evening.* '
+                        '\\"I missed you, darling.\\""}'
+                    ),
+                },
+            },
+        ) as chat:
+            continuation = app.test_client().post(
+                "/chat",
+                json={
+                    "message": "I smile and sit beside you.",
+                    "language": "en",
+                    "personalityMode": "casual",
+                    "rolePlayMode": True,
+                },
+            )
+
+        self.assertEqual(continuation.status_code, 200)
+        self.assertTrue(continuation.json["rolePlayMode"])
+        self.assertIn(
+            "Story Mode is ON.",
+            chat.call_args.kwargs["messages"][0]["content"],
+        )
+        self.assertEqual(
+            chat.call_args.kwargs["messages"][-1]["content"],
+            "I smile and sit beside you.",
+        )
+
+    def test_story_mode_requires_boolean_and_start_requires_enabled_mode(self):
+        client = app.test_client()
+        invalid_mode = client.post(
+            "/chat",
+            json={"message": "Hello", "rolePlayMode": "yes"},
+        )
+        disabled_start = client.post(
+            "/chat",
+            json={"message": "", "rolePlayStart": True},
+        )
+
+        self.assertEqual(invalid_mode.status_code, 400)
+        self.assertEqual(disabled_start.status_code, 400)
+
+    def test_story_start_fallback_is_short_and_separates_action_and_dialogue(self):
+        response = contextual_fallback(
+            "",
+            [],
+            "en",
+            role_play_mode=True,
+            role_play_start=True,
+            character_name="Mia",
+        )
+
+        self.assertIn("*Mia looks up from her phone", response)
+        self.assertIn('"Hi, babe. How are you?"', response)
+
+    def test_story_mode_accepts_a_short_reply_without_retrying(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        reply = {
+            "message": {
+                "content": '{"emotion":"happy","reply":"*Mia smiles.* \\"Hi, there.\\""}',
+            },
+        }
+
+        with patch("app.selected_character_name", return_value="Mia"):
+            with patch("app.ollama.chat", return_value=reply) as chat:
+                response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "I had a long day.",
+                        "language": "en",
+                        "rolePlayMode": True,
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(chat.call_count, 1)
+        self.assertEqual(response.json["reply"], '*Mia smiles.* "Hi, there."')
+
+    def test_story_mode_ready_fallback_answers_directly(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        short_reply = {
+            "message": {
+                "content": '{"emotion":"neutral","reply":""}',
+            },
+        }
+
+        with patch("app.selected_character_name", return_value="Mia"):
+            with patch("app.ollama.chat", return_value=short_reply):
+                response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "So whatever, are you ready?",
+                        "language": "en",
+                        "rolePlayMode": True,
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("I’m ready", response.json["reply"])
+        self.assertNotIn("18 or older", response.json["reply"])
+        self.assertNotIn("Could you add a little more detail?", response.json["reply"])
+
+    def test_story_mode_makes_one_model_request(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        model_reply = {
+            "message": {
+                "content": (
+                    '{"emotion":"neutral","reply":"*Mia gives a small nod.* '
+                    '\\"Sure thing, darling.\\""}'
+                ),
+            },
+        }
+
+        with patch("app.selected_character_name", return_value="Mia"):
+            with patch("app.ollama.chat", return_value=model_reply) as chat:
+                response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "yeah kinda",
+                        "language": "en",
+                        "rolePlayMode": True,
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(chat.call_count, 1)
+        self.assertIn('"Sure thing, darling."', response.json["reply"])
+        self.assertEqual(chat.call_args.kwargs["options"]["num_predict"], 160)
+
+    def test_story_mode_tired_fallback_is_brief_and_empathetic(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        plain_reply = {
+            "message": {
+                "content": '{"emotion":"neutral","reply":""}',
+            },
+        }
+
+        with patch("app.selected_character_name", return_value="Mia"):
+            with patch("app.ollama.chat", return_value=plain_reply) as chat:
+                response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "I don't know, I'm just tired.",
+                        "language": "en",
+                        "rolePlayMode": True,
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(chat.call_count, 1)
+        self.assertTrue(response.json["reply"].startswith("*Mia "))
+        self.assertIn("slow down", response.json["reply"])
+        self.assertIn("company quietly", response.json["reply"])
+
+    def test_story_mode_does_not_echo_i_missed_you_too(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        repetitive_reply = {
+            "message": {
+                "content": (
+                    '{"emotion":"happy","reply":"*Mia shifts toward the couch, '
+                    'smoothing the blanket beside her. She looks at you with a '
+                    'warm smile as the quiet room settles around you both.* '
+                    '\\"I missed you too, darling!\\""}'
+                ),
+            },
+        }
+
+        with patch("app.selected_character_name", return_value="Mia"):
+            with patch("app.ollama.chat", return_value=repetitive_reply) as chat:
+                response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "Yeah, I missed you too *comes over to you*",
+                        "language": "en",
+                        "rolePlayMode": True,
+                    },
+                )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(chat.call_count, 1)
+        self.assertIn("That means a lot, love.", response.json["reply"])
+        self.assertNotIn("I missed you too", response.json["reply"])
 
     def test_personality_modes_differ_for_the_same_conversation(self):
         original = history.copy()
@@ -424,7 +700,7 @@ class ParseReplyTests(unittest.TestCase):
 
         self.assertEqual(chat.call_count, 3)
         self.assertNotIn("trouble finding the right words", response.json["reply"])
-        self.assertIn("tell me", response.json["reply"].lower())
+        self.assertNotIn("what's on your mind", response.json["reply"].lower())
         self.assertEqual(
             history,
             [
@@ -433,7 +709,7 @@ class ParseReplyTests(unittest.TestCase):
                 {"role": "user", "content": "i know babe"},
                 {
                     "role": "assistant",
-                    "content": "I hear you. Tell me a little more about what's on your mind.",
+                    "content": "Got it. I'll keep that in mind.",
                 },
             ],
         )
@@ -596,6 +872,13 @@ class ParseReplyTests(unittest.TestCase):
             "I want to give you a good answer. Could you add a little more detail?"
         ))
 
+    def test_generic_fallback_does_not_ask_what_is_on_the_users_mind(self):
+        response = contextual_fallback("okay", [], "en")
+
+        self.assertEqual(response, "Got it. I'll keep that in mind.")
+        self.assertFalse(is_repetitive_reply(response))
+        self.assertNotIn("what's on your mind", response.lower())
+
     def test_generic_model_replies_fall_back_to_mode_aware_bedtime_response(self):
         original = history.copy()
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
@@ -645,7 +928,7 @@ class ParseReplyTests(unittest.TestCase):
         self.assertEqual(chat.call_count, 3)
         self.assertEqual(
             response.json["reply"],
-            "I hear you. Tell me a little more about what's on your mind.",
+            "Got it. I'll keep that in mind.",
         )
         self.assertIn("Ollama returned malformed JSON", "\n".join(logs.output))
         self.assertIn("Ollama returned an empty reply", "\n".join(logs.output))
@@ -655,7 +938,7 @@ class ParseReplyTests(unittest.TestCase):
                 {"role": "user", "content": "I'm ready"},
                 {
                     "role": "assistant",
-                    "content": "I hear you. Tell me a little more about what's on your mind.",
+                    "content": "Got it. I'll keep that in mind.",
                 },
             ],
         )
@@ -812,7 +1095,7 @@ class ParseReplyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(response.json["reply"], (
             "Hi, darling. Good to hear from you.",
-            "Hey baby, what's on your mind?",
+            "Hey baby, good to see you.",
             "Hello, sweetheart. Happy to see you.",
             "Hi there, love. How are you doing?",
             "Hey honey, nice to catch you.",
@@ -879,6 +1162,79 @@ class ParseReplyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["language"], "ru")
         self.assertIn("Respond only in Russian.", chat.call_args.kwargs["messages"][0]["content"])
+
+    def test_chat_accepts_uzbek_and_includes_uzbek_language_instruction(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+
+        with patch(
+            "app.ollama.chat",
+            return_value={"message": {"content": "Salom, azizim."}},
+        ) as chat:
+            response = app.test_client().post(
+                "/chat",
+                json={"message": "Hello", "language": "uz"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["language"], "uz")
+        self.assertIn(
+            "Respond only in natural, fluent Uzbek",
+            chat.call_args.kwargs["messages"][0]["content"],
+        )
+
+    def test_uzbek_bare_greeting_uses_uzbek_reply_without_model_call(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+
+        with patch("app.ollama.chat") as chat:
+            response = app.test_client().post(
+                "/chat",
+                json={"message": "Salom", "language": "uz"},
+            )
+
+        chat.assert_not_called()
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("Salom", response.json["reply"])
+
+    def test_uzbek_contextual_fallbacks_stay_in_uzbek(self):
+        games_reply = contextual_fallback("Can we play GTA?", [], "uz")
+        interests_reply = contextual_fallback("What are your interests?", [], "uz")
+        generic_reply = contextual_fallback("Okay", [], "uz")
+        bedtime_reply = contextual_fallback("Uxlashga ketaylik", [], "uz")
+        scene_reply = contextual_fallback(
+            "",
+            [],
+            "uz",
+            role_play_mode=True,
+            role_play_start=True,
+            character_name="Mia",
+        )
+
+        self.assertIn("o‘yinlarni", games_reply)
+        self.assertIn("xayoliy", interests_reply)
+        self.assertEqual(generic_reply, "Tushundim, buni yodda tutaman.")
+        self.assertIn("xayrli tun", bedtime_reply)
+        self.assertIn("Mia", scene_reply)
+        self.assertIn("Salom, jonim", scene_reply)
+        self.assertTrue(scene_reply.startswith("*Mia"))
+
+    def test_uzbek_short_answers_follow_the_previous_invitation(self):
+        accepted = contextual_fallback(
+            "Ha",
+            ["Men bilan qolishni xohlaysanmi?"],
+            "uz",
+        )
+        declined = contextual_fallback(
+            "Hozir emas",
+            ["Men bilan qolishni xohlaysanmi?"],
+            "uz",
+        )
+
+        self.assertIn("xursandman", accepted)
+        self.assertIn("shart emas", declined)
 
     def test_conversation_regression_matrix(self):
         cases = (
@@ -1021,9 +1377,55 @@ class ParseReplyTests(unittest.TestCase):
     def test_mommy_role_boundary_is_present(self):
         prompt = SYSTEM_PROMPT.lower()
         normalized_prompt = " ".join(prompt.split())
+        self.assertIn("playful, affectionate girlfriend nickname", normalized_prompt)
+        self.assertIn("accept it warmly and naturally", normalized_prompt)
+        self.assertIn("do not correct him", normalized_prompt)
+        self.assertIn("not to the affectionate nickname", normalized_prompt)
         self.assertIn("asks you to be his mommy", normalized_prompt)
         self.assertIn("stay his affectionate", normalized_prompt)
-        self.assertIn("i can't be your mommy", normalized_prompt)
+
+    def test_mommy_nickname_rejects_parental_disclaimers_and_stock_reassurance(self):
+        response = (
+            "I know, my love, and I'm your girlfriend who takes care of you, "
+            "not your mommy. But I'm always here for you."
+        )
+        self.assertTrue(
+            is_repetitive_reply(response, user_message="I know mommy")
+        )
+        self.assertTrue(is_repetitive_reply("I'm always here for you."))
+
+    def test_mommy_nickname_fallback_accepts_it_as_affectionate(self):
+        response = contextual_fallback("I know mommy", [], "en")
+        requested_nickname = contextual_fallback("Be my mommy", [], "en")
+        self.assertIn("cute nickname", response)
+        self.assertIn("girlfriend", response)
+        self.assertNotIn("not your mommy", response)
+        self.assertIn("cute nickname", requested_nickname)
+
+    def test_mommy_nickname_chat_uses_fallback_instead_of_denial(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        model_reply = {
+            "message": {
+                "content": (
+                    "I know, my love, and I'm your girlfriend who takes care of "
+                    "you, not your mommy. But I'm always here for you."
+                ),
+            },
+        }
+
+        with patch("app.ollama.chat", return_value=model_reply) as chat:
+            response = app.test_client().post(
+                "/chat",
+                json={"message": "I know mommy", "language": "en"},
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(chat.call_count, 3)
+        self.assertIn("cute nickname", response.json["reply"])
+        self.assertNotIn("not your mommy", response.json["reply"])
+        self.assertNotIn("always here for you", response.json["reply"])
 
     def test_known_generic_template_is_rejected(self):
         self.assertTrue(is_repetitive_reply(
@@ -1077,9 +1479,7 @@ class ParseReplyTests(unittest.TestCase):
         self.assertIn("mild and affectionate", casual)
         self.assertNotIn("don't talk to me again", casual)
         self.assertIn("clingy, affectionate, romantically jealous", yandere)
-        self.assertIn("playfully seductive", yandere)
-        self.assertIn("double meanings", yandere)
-        self.assertIn("mildly naughty innuendo", yandere)
+        self.assertIn("nonsexual and non-explicit", yandere)
         self.assertIn("gently take the lead", yandere)
         self.assertIn("react with cute mock-serious jealousy", yandere)
         self.assertIn("never make demands about who he may speak to", yandere)
@@ -1090,17 +1490,33 @@ class ParseReplyTests(unittest.TestCase):
         self.assertIn("accept warmly and proudly", normalized_prompt)
         self.assertIn("bedtime invitation with playful enthusiasm", YANDERE_PERSONALITY_PROMPT.lower())
 
-    def test_suggestive_flirting_is_exclusive_to_yandere_mode(self):
+    def test_story_and_personality_prompts_do_not_enable_adult_content(self):
         casual = CASUAL_PERSONALITY_PROMPT.lower()
-        yandere = YANDERE_PERSONALITY_PROMPT.lower()
+        yandere = " ".join(YANDERE_PERSONALITY_PROMPT.lower().split())
         common = " ".join(SYSTEM_PROMPT.lower().split())
 
-        for term in ("seductive", "naughty", "dirty-minded", "double meaning"):
-            self.assertNotIn(term, casual)
-            self.assertIn(term, common)
-        self.assertIn("belong only to yandere mode", common)
-        self.assertIn("never use that style in casual mode", common)
-        self.assertIn("mildly naughty innuendo", yandere)
+        self.assertNotIn("sexual", casual)
+        self.assertIn("nonsexual and non-explicit", yandere)
+        self.assertIn("use action narration only when story mode is enabled", common)
+        self.assertNotIn("safe mode", common)
+
+    def test_story_mode_prompt_is_short_and_nonsexual(self):
+        ordinary = " ".join(
+            build_chat_messages("en", "yandere")[0]["content"].lower().split()
+        )
+        story = " ".join(
+            build_chat_messages(
+                "en",
+                "casual",
+                role_play_mode=True,
+            )[0]["content"].lower().split()
+        )
+
+        self.assertNotIn("story mode is on", ordinary)
+        self.assertIn("story mode is on", story)
+        self.assertIn("one short action", story)
+        self.assertIn("keep the scene nonsexual", story)
+        self.assertNotIn("18+", story)
 
     def test_jealousy_and_apology_patterns_are_detected(self):
         self.assertTrue(JEALOUS_TRIGGER_RE.search(

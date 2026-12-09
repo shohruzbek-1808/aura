@@ -20,7 +20,7 @@ if (isMobileDevice) {
     document.body.classList.add("mobile-lite");
 }
 
-// Text-to-speech voice. Leave empty to auto-pick a female English voice.
+// Text-to-speech voice. Leave empty to auto-pick a voice for the selected language.
 // To force one, run avatar.listVoices() in the browser console and paste a name here.
 const ENABLE_VOICE = false;
 const VOICE_NAME = "";
@@ -847,7 +847,7 @@ function pickVoice(language = "en") {
         if (voice) return;
     }
 
-    const languagePrefix = language === "ru" ? "ru" : "en";
+    const languagePrefix = { en: "en", ru: "ru", uz: "uz" }[language] || "en";
     const matching = voices.filter((v) =>
         v.lang.toLowerCase().startsWith(languagePrefix),
     );
@@ -930,7 +930,7 @@ function speak(text = "", emotion = "neutral", language = "") {
     }
 
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = language === "ru" ? "ru-RU" : "en-US";
+    utterance.lang = { en: "en-US", ru: "ru-RU", uz: "uz-UZ" }[language] || "en-US";
     utterance.voice = pickVoice(language);
     utterance.rate = 1;
     utterance.pitch = 1.05;
@@ -962,18 +962,35 @@ const personalityModeSelect = document.getElementById("personality-mode");
 const personalityPicker = document.getElementById("personality-picker");
 const personalityModeStatus = document.getElementById("personality-mode-status");
 const personalityModeDescription = document.getElementById("personality-mode-description");
+const storyModeToggle = document.getElementById("story-mode");
+const storyModeStatus = document.getElementById("story-mode-status");
+const storyModeDescription = document.getElementById("story-mode-description");
 const LANGUAGE_STORAGE_KEY = "mila-reply-language";
 const PERSONALITY_MODE_STORAGE_KEY = "mila-personality-mode";
+const STORY_MODE_STORAGE_KEY = "mila-story-mode";
 const savedLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-languageSelect.value = savedLanguage === "ru" ? "ru" : "en";
+languageSelect.value = ["en", "ru", "uz"].includes(savedLanguage)
+    ? savedLanguage
+    : "en";
 const savedPersonalityMode = localStorage.getItem(PERSONALITY_MODE_STORAGE_KEY);
 personalityModeSelect.value = savedPersonalityMode === "yandere" ? "yandere" : "casual";
+storyModeToggle.checked = localStorage.getItem(STORY_MODE_STORAGE_KEY) === "true";
 let sending = false;
+let pendingStoryStart = false;
+let storyGeneration = 0;
 
 function updatePromptLanguage() {
     const isRussian = languageSelect.value === "ru";
-    promptEl.placeholder = isRussian ? "Напишите сообщение…" : "Say something…";
-    promptEl.setAttribute("aria-label", isRussian ? "Сообщение" : "Message");
+    const isUzbek = languageSelect.value === "uz";
+    promptEl.placeholder = isRussian
+        ? "Напишите сообщение…"
+        : isUzbek
+        ? "Xabar yozing..."
+        : "Say something…";
+    promptEl.setAttribute(
+        "aria-label",
+        isRussian ? "Сообщение" : isUzbek ? "Xabar" : "Message",
+    );
     localStorage.setItem(LANGUAGE_STORAGE_KEY, languageSelect.value);
 }
 languageSelect.addEventListener("change", updatePromptLanguage);
@@ -991,6 +1008,31 @@ function updatePersonalityMode() {
 }
 personalityModeSelect.addEventListener("change", updatePersonalityMode);
 updatePersonalityMode();
+
+function updateStoryMode() {
+    const enabled = storyModeToggle.checked;
+    storyModeStatus.textContent = enabled ? "On" : "Off";
+    storyModeStatus.dataset.mode = enabled ? "on" : "off";
+    storyModeDescription.textContent = enabled
+        ? "On. She'll add brief actions as the story continues."
+        : "Off. She'll reply normally.";
+    localStorage.setItem(STORY_MODE_STORAGE_KEY, String(enabled));
+}
+
+storyModeToggle.addEventListener("change", () => {
+    updateStoryMode();
+    storyGeneration += 1;
+    if (storyModeToggle.checked) {
+        if (sending) {
+            pendingStoryStart = true;
+        } else {
+            startStoryScene();
+        }
+    } else {
+        pendingStoryStart = false;
+    }
+});
+updateStoryMode();
 
 // ================== CHARACTER LIBRARY ==================
 const settingsModal = document.getElementById("settings-modal");
@@ -1220,14 +1262,68 @@ characterLibraryGrid.addEventListener("click", async (event) => {
     }
 });
 
-// role is "user" or "ai". textContent keeps text safe (no HTML injection).
-function addMessage(role, text, extraClass = "") {
+function appendStoryContent(element, text) {
+    const actionPattern = /\*([^*]+)\*/g;
+    let cursor = 0;
+    let match;
+    while ((match = actionPattern.exec(text)) !== null) {
+        if (match.index > cursor) {
+            element.appendChild(
+                document.createTextNode(text.slice(cursor, match.index)),
+            );
+        }
+        const action = document.createElement("span");
+        action.className = "msg-action-text";
+        action.textContent = match[1];
+        element.appendChild(action);
+        cursor = actionPattern.lastIndex;
+    }
+    if (cursor === 0) {
+        element.textContent = text;
+    } else if (cursor < text.length) {
+        element.appendChild(document.createTextNode(text.slice(cursor)));
+    }
+}
+
+function stripStoryActions(text) {
+    return text.replace(/\*[^*]+\*/g, " ").replace(/\s+/g, " ").trim();
+}
+
+// role is "user" or "ai". Text nodes keep replies safe from HTML injection.
+function addMessage(role, text, extraClass = "", storyMode = false) {
     const el = document.createElement("div");
     el.className = `msg ${role} ${extraClass}`.trim();
-    el.textContent = text;
+    if (role === "ai" && storyMode) {
+        appendStoryContent(el, text);
+    } else {
+        el.textContent = text;
+    }
     chatsEl.appendChild(el);
     scrollChats();
     return el;
+}
+
+function displayAssistantReply(data) {
+    addMessage("ai", data.reply, "", Boolean(data.rolePlayMode));
+    const spokenReply = data.rolePlayMode
+        ? stripStoryActions(data.reply)
+        : data.reply;
+    if (spokenReply) {
+        speak(
+            spokenReply,
+            EMOTIONS.includes(data.emotion) ? data.emotion : "neutral",
+            data.language,
+        );
+    } else {
+        showEmotion(EMOTIONS.includes(data.emotion) ? data.emotion : "neutral");
+    }
+    if (data.action === "jealous_pout") {
+        playJealousTurnaway();
+    } else if (data.action === "forgive") {
+        playForgiveness();
+    } else {
+        playConversationReaction(data.emotion);
+    }
 }
 
 function addTyping() {
@@ -1264,6 +1360,57 @@ form.addEventListener("submit", (e) => {
     sendMessage();
 });
 
+async function startStoryScene() {
+    if (!storyModeToggle.checked || sending) return;
+
+    sending = true;
+    form.classList.add("sending");
+    updatePrompt();
+    const typing = addTyping();
+    const generation = storyGeneration;
+
+    try {
+        const res = await fetch(CHAT_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+                message: "",
+                language: languageSelect.value,
+                personalityMode: personalityModeSelect.value,
+                rolePlayMode: true,
+                rolePlayStart: true,
+            }),
+        });
+        const data = await res.json();
+        typing.remove();
+        if (!res.ok) throw new Error(data.error || "Couldn't start the story.");
+        if (
+            generation !== storyGeneration ||
+            !storyModeToggle.checked
+        ) {
+            return;
+        }
+        displayAssistantReply(data);
+    } catch (error) {
+        console.error("Story scene request failed", error);
+        typing.remove();
+        if (
+            generation === storyGeneration &&
+            storyModeToggle.checked
+        ) {
+            addMessage("ai", error.message || "Couldn't start the story.", "error");
+        }
+    } finally {
+        sending = false;
+        form.classList.remove("sending");
+        updatePrompt();
+        if (pendingStoryStart && storyModeToggle.checked) {
+            pendingStoryStart = false;
+            startStoryScene();
+        }
+    }
+}
+
 // Send to Flask -> Ollama. Flask returns { reply, emotion }.
 async function sendMessage() {
     const message = promptEl.value.trim();
@@ -1287,6 +1434,7 @@ async function sendMessage() {
                 message,
                 language: languageSelect.value,
                 personalityMode: personalityModeSelect.value,
+                rolePlayMode: storyModeToggle.checked,
             }),
         });
         const data = await res.json();
@@ -1295,19 +1443,7 @@ async function sendMessage() {
 
         if (!res.ok) throw new Error(data.error || "Something went wrong.");
 
-        addMessage("ai", data.reply);
-        speak(
-            data.reply,
-            EMOTIONS.includes(data.emotion) ? data.emotion : "neutral",
-            data.language,
-        );
-        if (data.action === "jealous_pout") {
-            playJealousTurnaway();
-        } else if (data.action === "forgive") {
-            playForgiveness();
-        } else {
-            playConversationReaction(data.emotion);
-        }
+        displayAssistantReply(data);
     } catch (err) {
         console.error("Chat request failed", err);
         typing.remove();
@@ -1318,6 +1454,10 @@ async function sendMessage() {
         form.classList.remove("sending");
         updatePrompt();
         promptEl.focus();
+        if (pendingStoryStart && storyModeToggle.checked) {
+            pendingStoryStart = false;
+            startStoryScene();
+        }
     }
 }
 
@@ -1327,7 +1467,12 @@ async function loadHistory() {
         const res = await fetch(HISTORY_URL);
         const data = await res.json();
         data.messages.forEach((m) =>
-            addMessage(m.role === "user" ? "user" : "ai", m.content),
+            addMessage(
+                m.role === "user" ? "user" : "ai",
+                m.content,
+                "",
+                Boolean(m.rolePlayMode),
+            ),
         );
     } catch (err) {
         console.warn("Could not load history", err);
