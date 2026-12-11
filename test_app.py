@@ -184,6 +184,27 @@ class ParseReplyTests(unittest.TestCase):
         self.assertIn("one short action in *asterisks*", story)
         self.assertIn("Keep the scene nonsexual", story)
 
+    def test_mature_mode_is_opt_in_and_stays_nonexplicit(self):
+        ordinary = build_chat_messages("en", "casual")[0]["content"]
+        mature = build_chat_messages(
+            "en",
+            "casual",
+            mature_mode=True,
+        )[0]["content"]
+
+        self.assertNotIn("Mature Mode is ON.", ordinary)
+        self.assertIn("Mature Mode is ON.", mature)
+        self.assertIn("suggestive adult flirting", mature)
+        self.assertIn("Never describe explicit sexual acts", mature)
+
+    def test_mature_mode_toggle_is_persistent_and_sent_to_chat(self):
+        html = Path("templates/index.html").read_text(encoding="utf-8")
+        script = Path("static/js/avatar.js").read_text(encoding="utf-8")
+
+        self.assertIn('id="mature-mode"', html)
+        self.assertIn("mila-mature-mode", script)
+        self.assertIn("matureMode: matureModeToggle.checked", script)
+
     def test_story_start_uses_selected_character_and_hides_internal_prompt(self):
         original = history.copy()
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
@@ -196,7 +217,7 @@ class ParseReplyTests(unittest.TestCase):
 
         with patch("app.selected_character_name", return_value="Mia"):
             with patch(
-                "app.ollama.chat",
+                "app.groq.chat.completions.create",
                 return_value={"message": {"content": model_reply}},
             ) as chat:
                 response = app.test_client().post(
@@ -231,7 +252,7 @@ class ParseReplyTests(unittest.TestCase):
         self.assertTrue(restored[0]["rolePlayMode"])
 
         with patch(
-            "app.ollama.chat",
+            "app.groq.chat.completions.create",
             return_value={
                 "message": {
                     "content": (
@@ -301,7 +322,7 @@ class ParseReplyTests(unittest.TestCase):
         }
 
         with patch("app.selected_character_name", return_value="Mia"):
-            with patch("app.ollama.chat", return_value=reply) as chat:
+            with patch("app.groq.chat.completions.create", return_value=reply) as chat:
                 response = app.test_client().post(
                     "/chat",
                     json={
@@ -326,7 +347,7 @@ class ParseReplyTests(unittest.TestCase):
         }
 
         with patch("app.selected_character_name", return_value="Mia"):
-            with patch("app.ollama.chat", return_value=short_reply):
+            with patch("app.groq.chat.completions.create", return_value=short_reply):
                 response = app.test_client().post(
                     "/chat",
                     json={
@@ -355,7 +376,7 @@ class ParseReplyTests(unittest.TestCase):
         }
 
         with patch("app.selected_character_name", return_value="Mia"):
-            with patch("app.ollama.chat", return_value=model_reply) as chat:
+            with patch("app.groq.chat.completions.create", return_value=model_reply) as chat:
                 response = app.test_client().post(
                     "/chat",
                     json={
@@ -368,7 +389,11 @@ class ParseReplyTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(chat.call_count, 1)
         self.assertIn('"Sure thing, darling."', response.json["reply"])
-        self.assertEqual(chat.call_args.kwargs["options"]["num_predict"], 160)
+        self.assertEqual(chat.call_args.kwargs["max_tokens"], 160)
+        self.assertEqual(
+            set(chat.call_args.kwargs),
+            {"model", "messages", "temperature", "max_tokens"},
+        )
 
     def test_story_mode_tired_fallback_is_brief_and_empathetic(self):
         original = history.copy()
@@ -381,7 +406,7 @@ class ParseReplyTests(unittest.TestCase):
         }
 
         with patch("app.selected_character_name", return_value="Mia"):
-            with patch("app.ollama.chat", return_value=plain_reply) as chat:
+            with patch("app.groq.chat.completions.create", return_value=plain_reply) as chat:
                 response = app.test_client().post(
                     "/chat",
                     json={
@@ -413,7 +438,7 @@ class ParseReplyTests(unittest.TestCase):
         }
 
         with patch("app.selected_character_name", return_value="Mia"):
-            with patch("app.ollama.chat", return_value=repetitive_reply) as chat:
+            with patch("app.groq.chat.completions.create", return_value=repetitive_reply) as chat:
                 response = app.test_client().post(
                     "/chat",
                     json={
@@ -482,7 +507,7 @@ class ParseReplyTests(unittest.TestCase):
                     {"role": "assistant", "content": previous_reply},
                 ])
                 with patch(
-                    "app.ollama.chat",
+                    "app.groq.chat.completions.create",
                     return_value={"message": {"content": model_reply}},
                 ) as chat:
                     response = client.post(
@@ -532,7 +557,7 @@ class ParseReplyTests(unittest.TestCase):
                 "Mmm, come closer, baby. Let me make you comfortable.",
             ))
             with patch(
-                "app.ollama.chat",
+                "app.groq.chat.completions.create",
                 side_effect=lambda **_: {
                     "message": {"content": next(replies)},
                 },
@@ -564,7 +589,7 @@ class ParseReplyTests(unittest.TestCase):
         history.clear()
 
         with patch(
-            "app.ollama.chat",
+            "app.groq.chat.completions.create",
             return_value={"message": {"content": "That caught me off guard, darling."}},
         ) as chat:
             response = app.test_client().post(
@@ -649,7 +674,7 @@ class ParseReplyTests(unittest.TestCase):
             calls.append(kwargs["messages"])
             return {"message": {"content": next(replies)}}
 
-        with patch("app.ollama.chat", side_effect=fake_chat):
+        with patch("app.groq.chat.completions.create", side_effect=fake_chat):
             response = app.test_client().post(
                 "/chat",
                 json={
@@ -686,7 +711,7 @@ class ParseReplyTests(unittest.TestCase):
             {"role": "assistant", "content": "There you are, baby. I was hoping you'd come say hi."},
         ])
         with patch(
-            "app.ollama.chat",
+            "app.groq.chat.completions.create",
             return_value={
                 "message": {
                     "content": "I was hoping you'd come say hi. There you are, baby.",
@@ -749,7 +774,7 @@ class ParseReplyTests(unittest.TestCase):
                     {"role": "assistant", "content": invitation},
                 ])
                 with patch(
-                    "app.ollama.chat",
+                    "app.groq.chat.completions.create",
                     return_value={
                         "message": {
                             "content": "Ready to snuggle? pats your shoulder gently",
@@ -782,7 +807,7 @@ class ParseReplyTests(unittest.TestCase):
             {"role": "assistant", "content": "Хочешь посмотреть звёзды?"},
         ])
         with patch(
-            "app.ollama.chat",
+            "app.groq.chat.completions.create",
             return_value={
                 "message": {
                     "content": "Хочешь посмотреть звёзды? pats your shoulder gently",
@@ -867,7 +892,7 @@ class ParseReplyTests(unittest.TestCase):
             },
         }
 
-        with patch("app.ollama.chat", return_value=evasive_reply) as chat:
+        with patch("app.groq.chat.completions.create", return_value=evasive_reply) as chat:
             response = app.test_client().post(
                 "/chat",
                 json={
@@ -941,7 +966,7 @@ class ParseReplyTests(unittest.TestCase):
         ):
             history.clear()
             with patch(
-                "app.ollama.chat",
+                "app.groq.chat.completions.create",
                 return_value={
                     "message": {
                         "content": (
@@ -970,7 +995,7 @@ class ParseReplyTests(unittest.TestCase):
         malformed = {"message": {"content": '{"emotion":"happy","reply":'}}
 
         with self.assertLogs("app", level="WARNING") as logs:
-            with patch("app.ollama.chat", return_value=malformed) as chat:
+            with patch("app.groq.chat.completions.create", return_value=malformed) as chat:
                 response = app.test_client().post(
                     "/chat",
                     json={"message": "I'm ready", "personalityMode": "yandere"},
@@ -981,8 +1006,8 @@ class ParseReplyTests(unittest.TestCase):
             response.json["reply"],
             "Got it. I'll keep that in mind.",
         )
-        self.assertIn("Ollama returned malformed JSON", "\n".join(logs.output))
-        self.assertIn("Ollama returned an empty reply", "\n".join(logs.output))
+        self.assertIn("Groq returned malformed JSON", "\n".join(logs.output))
+        self.assertIn("Groq returned an empty reply", "\n".join(logs.output))
         self.assertEqual(
             history,
             [
@@ -1091,7 +1116,7 @@ class ParseReplyTests(unittest.TestCase):
                     }
                 return {"message": {"content": mode_responses[turn_index]}}
 
-            with patch("app.ollama.chat", side_effect=fake_chat) as chat:
+            with patch("app.groq.chat.completions.create", side_effect=fake_chat) as chat:
                 for turn_index, message in enumerate(turns):
                     response = client.post(
                         "/chat",
@@ -1136,7 +1161,7 @@ class ParseReplyTests(unittest.TestCase):
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
         history.clear()
 
-        with patch("app.ollama.chat") as chat:
+        with patch("app.groq.chat.completions.create") as chat:
             response = app.test_client().post(
                 "/chat",
                 json={"message": "hi", "language": "en"},
@@ -1157,7 +1182,7 @@ class ParseReplyTests(unittest.TestCase):
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
         history.clear()
 
-        with patch("app.ollama.chat") as chat:
+        with patch("app.groq.chat.completions.create") as chat:
             first = app.test_client().post(
                 "/chat",
                 json={"message": "hi", "language": "en"},
@@ -1175,7 +1200,7 @@ class ParseReplyTests(unittest.TestCase):
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
         history.clear()
 
-        with patch("app.ollama.chat") as chat:
+        with patch("app.groq.chat.completions.create") as chat:
             casual = app.test_client().post(
                 "/chat",
                 json={"message": "hi", "personalityMode": "casual"},
@@ -1202,7 +1227,7 @@ class ParseReplyTests(unittest.TestCase):
         history.clear()
 
         with patch(
-            "app.ollama.chat",
+            "app.groq.chat.completions.create",
             return_value={"message": {"content": "Привет!"}},
         ) as chat:
             response = app.test_client().post(
@@ -1220,7 +1245,7 @@ class ParseReplyTests(unittest.TestCase):
         history.clear()
 
         with patch(
-            "app.ollama.chat",
+            "app.groq.chat.completions.create",
             return_value={"message": {"content": "Salom, azizim."}},
         ) as chat:
             response = app.test_client().post(
@@ -1240,7 +1265,7 @@ class ParseReplyTests(unittest.TestCase):
         self.addCleanup(lambda: (history.clear(), history.extend(original)))
         history.clear()
 
-        with patch("app.ollama.chat") as chat:
+        with patch("app.groq.chat.completions.create") as chat:
             response = app.test_client().post(
                 "/chat",
                 json={"message": "Salom", "language": "uz"},
@@ -1379,18 +1404,26 @@ class ParseReplyTests(unittest.TestCase):
             ))
 
     def test_structured_response_parsing_rejects_bad_json_and_ignores_actions(self):
-        malformed = {"message": {"content": '{"emotion":"happy","reply":'}}
+        malformed = {
+            "choices": [
+                {"message": {"content": '{"emotion":"happy","reply":'}}
+            ]
+        }
         with self.assertLogs("app", level="WARNING") as logs:
             self.assertEqual(get_reply_content(malformed), "")
         self.assertIn("malformed JSON", logs.output[0])
 
         response = {
-            "message": {
-                "content": (
-                    '{"emotion":"happy","reply":"That sounds lovely.",'
-                    '"action":"run_arbitrary_animation"}'
-                ),
-            },
+            "choices": [
+                {
+                    "message": {
+                        "content": (
+                            '{"emotion":"happy","reply":"That sounds lovely.",'
+                            '"action":"run_arbitrary_animation"}'
+                        ),
+                    },
+                }
+            ],
         }
         self.assertEqual(
             get_reply_content(response),
@@ -1466,7 +1499,7 @@ class ParseReplyTests(unittest.TestCase):
             },
         }
 
-        with patch("app.ollama.chat", return_value=model_reply) as chat:
+        with patch("app.groq.chat.completions.create", return_value=model_reply) as chat:
             response = app.test_client().post(
                 "/chat",
                 json={"message": "I know mommy", "language": "en"},
@@ -1587,7 +1620,7 @@ class ParseReplyTests(unittest.TestCase):
             {"message": {"content": "[angry] Why are you talking to other girls? Don't talk to me again."}},
             {"message": {"content": "[happy] Mhm, don't worry. You have me, baby."}},
         ))
-        with patch("app.ollama.chat", side_effect=lambda **kwargs: next(replies)):
+        with patch("app.groq.chat.completions.create", side_effect=lambda **kwargs: next(replies)):
             jealous = app.test_client().post(
                 "/chat",
                 json={"message": "I met a girl and she has a boyfriend", "language": "en"},

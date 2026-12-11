@@ -1,20 +1,16 @@
 Project: MILA
 
-**Setting up ollama**
-1. Install ollama
-Goto [Ollama downloads](https://ollama.com/download) for installation in supported platforms
+**Groq setup**
+1. Create a Groq API key.
 
-2. Start Ollama
-On Windows, launch the Ollama app from the Start menu; it runs in the background. If you use Ollama without the desktop app, start its server in a separate terminal and leave it open:
-```bash
-ollama serve
+2. Add these values to `.env` in the project root:
+```dotenv
+GROQ_API_KEY=your_groq_api_key
+GROQ_BASE_URL=https://api.groq.com/openai/v1
+GROQ_MODEL=qwen/qwen3.8-27b
 ```
 
-3. Install a model
-This project defaults to [qwen3.5:4b](https://ollama.com/library/qwen3.5:4b). You can override the model by setting `AURA_MODEL` before starting Flask.
-```bash
-ollama pull qwen3.5:4b
-```
+The `.env` file is ignored by Git. `GROQ_BASE_URL` and `GROQ_MODEL` are optional because the values above are used as defaults.
 
 **Run instructions**
 1. Clone repository
@@ -56,13 +52,14 @@ pip install -r requirements.txt
 5. Running each day (Windows PowerShell)
 ```bash
 .\venv\Scripts\Activate.ps1
-ollama list
 flask run --debug
 ```
 
-Ollama must be running in the background while Aura is open. `ollama list` should show `qwen3.5:4b`; run `ollama pull qwen3.5:4b` once if it is missing. You do not need to run `ollama run` to use Aura.
-
 Choose English, Russian, or Uzbek (Latin script) in Settings. The choice is
 saved in your browser, and replies are text-only with speech playback disabled.
+
+Mature Mode is also saved in your browser. When enabled, Mila can use playful,
+ suggestive adult flirting and sensual romance, but she does not generate
+ explicit sexual acts or graphic anatomy.
 
 

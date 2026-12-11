@@ -965,9 +965,13 @@ const personalityModeDescription = document.getElementById("personality-mode-des
 const storyModeToggle = document.getElementById("story-mode");
 const storyModeStatus = document.getElementById("story-mode-status");
 const storyModeDescription = document.getElementById("story-mode-description");
+const matureModeToggle = document.getElementById("mature-mode");
+const matureModeStatus = document.getElementById("mature-mode-status");
+const matureModeDescription = document.getElementById("mature-mode-description");
 const LANGUAGE_STORAGE_KEY = "mila-reply-language";
 const PERSONALITY_MODE_STORAGE_KEY = "mila-personality-mode";
 const STORY_MODE_STORAGE_KEY = "mila-story-mode";
+const MATURE_MODE_STORAGE_KEY = "mila-mature-mode";
 const savedLanguage = localStorage.getItem(LANGUAGE_STORAGE_KEY);
 languageSelect.value = ["en", "ru", "uz"].includes(savedLanguage)
     ? savedLanguage
@@ -975,6 +979,7 @@ languageSelect.value = ["en", "ru", "uz"].includes(savedLanguage)
 const savedPersonalityMode = localStorage.getItem(PERSONALITY_MODE_STORAGE_KEY);
 personalityModeSelect.value = savedPersonalityMode === "yandere" ? "yandere" : "casual";
 storyModeToggle.checked = localStorage.getItem(STORY_MODE_STORAGE_KEY) === "true";
+matureModeToggle.checked = localStorage.getItem(MATURE_MODE_STORAGE_KEY) === "true";
 let sending = false;
 let pendingStoryStart = false;
 let storyGeneration = 0;
@@ -1033,6 +1038,19 @@ storyModeToggle.addEventListener("change", () => {
     }
 });
 updateStoryMode();
+
+function updateMatureMode() {
+    const enabled = matureModeToggle.checked;
+    matureModeStatus.textContent = enabled ? "On" : "Off";
+    matureModeStatus.dataset.mode = enabled ? "on" : "off";
+    matureModeDescription.textContent = enabled
+        ? "On. Suggestive flirting and sensual romance, without explicit content."
+        : "Off. She’ll keep her usual romantic tone.";
+    localStorage.setItem(MATURE_MODE_STORAGE_KEY, String(enabled));
+}
+
+matureModeToggle.addEventListener("change", updateMatureMode);
+updateMatureMode();
 
 // ================== CHARACTER LIBRARY ==================
 const settingsModal = document.getElementById("settings-modal");
@@ -1379,6 +1397,7 @@ async function startStoryScene() {
                 personalityMode: personalityModeSelect.value,
                 rolePlayMode: true,
                 rolePlayStart: true,
+                matureMode: matureModeToggle.checked,
             }),
         });
         const data = await res.json();
@@ -1435,6 +1454,7 @@ async function sendMessage() {
                 language: languageSelect.value,
                 personalityMode: personalityModeSelect.value,
                 rolePlayMode: storyModeToggle.checked,
+                matureMode: matureModeToggle.checked,
             }),
         });
         const data = await res.json();

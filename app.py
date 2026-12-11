@@ -5,9 +5,12 @@ import threading
 import uuid
 from pathlib import Path
 
-import ollama
+from dotenv import load_dotenv
 from flask import Flask, render_template, request, jsonify, send_from_directory
+from openai import OpenAI
 from werkzeug.utils import secure_filename
+
+load_dotenv(override=True)
 
 app = Flask(__name__)
 
@@ -16,7 +19,15 @@ MODELS_DIR.mkdir(parents=True, exist_ok=True)
 CHARACTERS_PATH = MODELS_DIR / "characters.json"
 app.config["MAX_CONTENT_LENGTH"] = 50 * 1024 * 1024
 
-MODEL = os.getenv("AURA_MODEL", "qwen3.5:4b")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "").strip()
+GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "").strip()
+if GROQ_BASE_URL in {"", "https://groq.com"}:
+    GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+GROQ_MODEL = os.getenv("GROQ_MODEL", "").strip() or "qwen/qwen3.8-27b"
+groq = OpenAI(
+    api_key=GROQ_API_KEY or "missing-api-key",
+    base_url=GROQ_BASE_URL,
+)
 MAX_HISTORY = 16  # how many recent messages the model remembers (8 back-and-forths)
 
 SYSTEM_PROMPT = """Do not use thinking, analysis, chain-of-thought, or an internal
@@ -262,6 +273,15 @@ This mode briefly overrides the plain-text rule for that action only. Continue
 from the conversation and respond directly. Do not narrate the user's actions
 or feelings. Keep the scene nonsexual."""
 
+MATURE_MODE_PROMPT = """Mature Mode is ON.
+You may use confident, playful, suggestive adult flirting, innuendo, sensual
+romantic tension, kissing, and intimate affection when it fits the conversation.
+Keep it tasteful and consensual. Never describe explicit sexual acts, graphic
+anatomy, pornography, or explicit genitals. Do not make ordinary, technical,
+serious, or non-romantic replies sexually charged. This mode adds mature
+suggestiveness without removing the existing safety, consent, or relationship
+boundaries."""
+
 # Single-user, in-memory chat history. We store her replies WITH the tag so the
 # model can see which tags it already used ("never twice in a row").
 history = []
@@ -335,7 +355,21 @@ def parse_reply(raw: str, role_play_mode: bool = False):
 
 
 def get_reply_content(response):
-    """Read Ollama 0.6 chat responses without assuming a dict or object shape."""
+    """Read OpenAI-compatible chat responses without assuming a dict or object shape."""
+    choices = getattr(response, "choices", None)
+    if choices is None and isinstance(response, dict):
+        choices = response.get("choices")
+    if choices:
+        choice = choices[0]
+        message = getattr(choice, "message", None)
+        if message is None and isinstance(choice, dict):
+            message = choice.get("message")
+        content = getattr(message, "content", None)
+        if content is None and isinstance(message, dict):
+            content = message.get("content")
+        if isinstance(content, str):
+            return parse_reply_content(content)
+
     message = getattr(response, "message", None)
     if message is None and isinstance(response, dict):
         message = response.get("message")
@@ -346,21 +380,25 @@ def get_reply_content(response):
     if not isinstance(content, str):
         return ""
 
+    return parse_reply_content(content)
+
+
+def parse_reply_content(content):
     content = content.strip()
     if content.startswith("{"):
         try:
             payload = json.loads(content)
         except json.JSONDecodeError as error:
-            app.logger.warning("Ollama returned malformed JSON: %s", error.msg)
+            app.logger.warning("Groq returned malformed JSON: %s", error.msg)
             return ""
 
         if not isinstance(payload, dict):
-            app.logger.warning("Ollama returned JSON with an invalid response shape")
+            app.logger.warning("Groq returned JSON with an invalid response shape")
             return ""
 
         reply = payload.get("reply")
         if not isinstance(reply, str):
-            app.logger.warning("Ollama JSON response has no string reply field")
+            app.logger.warning("Groq JSON response has no string reply field")
             return ""
 
         emotion = payload.get("emotion")
@@ -368,9 +406,9 @@ def get_reply_content(response):
             emotion_tag = emotion.lower()
             if emotion_tag in {"neutral", "happy", "sad", "angry", "surprised", "relaxed"}:
                 return f"[{emotion_tag}] {reply}".strip()
-            app.logger.warning("Ollama returned an unsupported emotion value")
+            app.logger.warning("Groq returned an unsupported emotion value")
         elif emotion is not None:
-            app.logger.warning("Ollama returned an invalid emotion value")
+            app.logger.warning("Groq returned an invalid emotion value")
         return reply
     return content
 
@@ -996,8 +1034,9 @@ def build_chat_messages(
     personality_mode="casual",
     role_play_mode=False,
     character_name="Mila",
+    mature_mode=False,
 ):
-    """Build model messages with the active language, personality, and story mode."""
+    """Build model messages with the active language, personality, and modes."""
     language_instruction = LANGUAGE_INSTRUCTIONS[language]
     system_content = (
         f"{SYSTEM_PROMPT}\n\n"
@@ -1009,6 +1048,8 @@ def build_chat_messages(
             f"{system_content}\n\n"
             f"{STORY_MODE_PROMPT.format(character_name=character_name)}"
         )
+    if mature_mode:
+        system_content = f"{system_content}\n\n{MATURE_MODE_PROMPT}"
     return [
         {
             "role": "system",
@@ -1047,6 +1088,9 @@ def chat():
     role_play_start = data.get("rolePlayStart", False)
     if not isinstance(role_play_start, bool):
         return jsonify({"error": "Story start must be a boolean."}), 400
+    mature_mode = data.get("matureMode", False)
+    if not isinstance(mature_mode, bool):
+        return jsonify({"error": "Mature Mode must be a boolean."}), 400
     if role_play_start and not role_play_mode:
         return jsonify({"error": "Story Mode must be enabled to start a scene."}), 400
     if not message and not role_play_start:
@@ -1099,19 +1143,18 @@ def chat():
                 personality_mode,
                 role_play_mode,
                 character_name,
+                mature_mode,
             )
-            chat_options = {
-                "temperature": 0.6,
-                "top_p": 0.95,
-                "top_k": 20,
-                "repeat_penalty": 1.0,
-                "presence_penalty": 0.0,
-                "num_predict": 160 if role_play_mode else 300,
-            }
+            request_messages = [dict(message) for message in chat_messages]
+            request_messages[0]["content"] += (
+                "\n\nReturn a JSON object with a string `reply` and an "
+                "`emotion` value from neutral, happy, sad, angry, surprised, "
+                "or relaxed."
+            )
 
             if app.debug:
                 app.logger.debug(
-                    "Ollama messages: %s",
+                    "Groq messages: %s",
                     [{"role": item["role"], "content": item["content"]} for item in chat_messages],
                 )
 
@@ -1147,12 +1190,12 @@ def chat():
             max_attempts = 1 if role_play_mode else 3
             retry_reason = "The previous attempt did not produce a usable reply."
             for attempt in range(max_attempts if not text else 0):
-                attempt_messages = chat_messages
+                attempt_messages = request_messages
 
                 if attempt > 0:
                     attempt_messages = [
                         dict(message)
-                        for message in chat_messages
+                        for message in request_messages
                     ]
                     retry_instruction = (
                         f"{retry_reason} Read the recent turns and answer the latest "
@@ -1170,30 +1213,18 @@ def chat():
                         f"{retry_instruction}"
                     )
 
-                response = ollama.chat(
-                    model=MODEL,
+                response = groq.chat.completions.create(
+                    model=GROQ_MODEL,
                     messages=attempt_messages,
-                    think=False,
-                    keep_alive="30m",
-                    format={
-                        "type": "object",
-                        "properties": {
-                            "emotion": {
-                                "type": "string",
-                                "enum": ["neutral", "happy", "sad", "angry", "surprised", "relaxed"],
-                            },
-                            "reply": {"type": "string"},
-                        },
-                        "required": ["emotion", "reply"],
-                    },
-                    options=chat_options,
+                    temperature=0.6,
+                    max_tokens=160 if role_play_mode else 300,
                 )
                 raw = get_reply_content(response)
                 text, emotion = parse_reply(raw, role_play_mode=role_play_mode)
 
                 if not text:
                     app.logger.warning(
-                        "Ollama returned an empty reply (attempt %d)",
+                        "Groq returned an empty reply (attempt %d)",
                         attempt + 1,
                     )
                     retry_reason = "The previous attempt returned no usable text."
@@ -1209,7 +1240,7 @@ def chat():
                     break
 
                 app.logger.warning(
-                    "Ollama returned a repetitive or unsuitable reply (attempt %d)",
+                    "Groq returned a repetitive or unsuitable reply (attempt %d)",
                     attempt + 1,
                 )
                 retry_reason = (
@@ -1219,13 +1250,13 @@ def chat():
                     raw = ""
                     text = ""
                     emotion = "neutral"
-        except Exception as e:
+        except Exception:
             history.pop()  # don't keep the unanswered message
-            app.logger.error("Ollama error: %s", e)
+            app.logger.exception("Groq API error")
             return (
                 jsonify(
                     {
-                        "error": "I can't reach my brain right now. Is Ollama running and is the model pulled?",
+                        "error": "I can't reach my brain right now. Please check your Groq API configuration.",
                     }
                 ),
                 503,
@@ -1261,6 +1292,7 @@ def chat():
         "language": reply_language,
         "action": action,
         "rolePlayMode": role_play_mode,
+        "matureMode": mature_mode,
     })
 
 
