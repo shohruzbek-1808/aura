@@ -1,0 +1,163 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AURA — VRM Animation Lab</title>
+
+    <link rel="stylesheet" href="./style.css">
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/",
+            "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.1.0/lib/three-vrm.module.min.js"
+        }
+    }
+    </script>
+</head>
+
+<body>
+    <header class="topbar">
+        <div>
+            <h1>AURA <span>Animation Lab</span></h1>
+            <p>Bring Mila to life with custom animations.</p>
+        </div>
+        <a href="/" class="back-link">Back to AURA</a>
+    </header>
+
+    <main class="workspace">
+
+        <section class="preview-panel">
+            <div class="panel-heading">
+                <div>
+                    <h2>Character Preview</h2>
+                    <p id="status">Preparing the 3D scene...</p>
+                </div>
+                <span class="status-dot" id="statusDot"></span>
+            </div>
+
+            <div id="preview">
+                <div id="loading">Loading Mila's VRM model...</div>
+            </div>
+
+            <div class="preview-footer">
+                <span>Left-click and drag to rotate</span>
+                <span>Scroll to zoom</span>
+            </div>
+        </section>
+
+        <aside class="controls-panel">
+
+            <div class="panel-heading">
+                <div>
+                    <h2>Animation Studio</h2>
+                    <p>Create and preview Mila's movements.</p>
+                </div>
+            </div>
+
+            <label for="animationSelect">Select animation</label>
+            <select id="animationSelect">
+                <option value="sleepyStretch">Sleepy Stretch</option>
+                <option value="morningYawn">Morning Yawn</option>
+                <option value="eyeRub">Eye Rubbing</option>
+                <option value="cuteWave">Cute Wave</option>
+            </select>
+
+            <div class="button-group">
+                <button id="playAnimation" disabled>Play Animation</button>
+                <button id="stopAnimation" class="secondary" disabled>Stop</button>
+            </div>
+
+            <div class="divider"></div>
+
+            <h3>Playback</h3>
+
+            <div class="slider-control">
+                <label for="animationSpeed">
+                    Animation speed
+                    <output id="animationSpeedValue">1.0x</output>
+                </label>
+
+                <input
+                    id="animationSpeed"
+                    type="range"
+                    min="0.25"
+                    max="2"
+                    step="0.25"
+                    value="1"
+                >
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="bone-info">
+                <h3>Animation status</h3>
+                <p id="animationStatus">Waiting for Mila...</p>
+            </div>
+
+            <div class="divider"></div>
+
+            <h3>Bone Editor</h3>
+            <p class="help-text">Adjust Mila's individual bones manually.</p>
+
+            <label for="boneSelect">Select bone</label>
+            <select id="boneSelect" disabled>
+                <option>Waiting for model...</option>
+            </select>
+
+            <div class="rotation-heading">
+                <h3>Rotation</h3>
+                <span>Degrees</span>
+            </div>
+
+            <div class="slider-control">
+                <label for="rotationX">X axis <output id="valueX">0°</output></label>
+                <input id="rotationX" type="range" min="-180" max="180" value="0" disabled>
+            </div>
+
+            <div class="slider-control">
+                <label for="rotationY">Y axis <output id="valueY">0°</output></label>
+                <input id="rotationY" type="range" min="-180" max="180" value="0" disabled>
+            </div>
+
+            <div class="slider-control">
+                <label for="rotationZ">Z axis <output id="valueZ">0°</output></label>
+                <input id="rotationZ" type="range" min="-180" max="180" value="0" disabled>
+            </div>
+
+            <div class="button-group">
+                <button id="resetBone" disabled>Reset selected bone</button>
+                <button id="resetAll" class="secondary" disabled>Reset all bones</button>
+            </div>
+
+            <div class="divider"></div>
+
+            <h3>Pose Tools</h3>
+
+            <p class="help-text">
+                Save and load Mila's custom poses as JSON files.
+            </p>
+
+            <div class="button-group">
+                <button id="savePose" disabled>Save pose JSON</button>
+                <button id="loadPoseButton" class="secondary">Load pose JSON</button>
+                <input id="loadPoseInput" type="file" accept=".json,application/json" hidden>
+            </div>
+
+            <div class="divider"></div>
+
+            <div class="bone-info">
+                <h3>Skeleton Information</h3>
+                <p id="boneCount">Bones detected: waiting...</p>
+                <p id="selectedBoneInfo">Selected bone: none</p>
+            </div>
+
+        </aside>
+    </main>
+
+    <script type="module" src="./animation_lab.js"></script>
+</body>
+</html>

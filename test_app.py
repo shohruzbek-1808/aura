@@ -13,11 +13,13 @@ from app import (
     APOLOGY_RE,
     app,
     build_chat_messages,
+    extract_and_save_memories,
     get_reply_content,
     history,
     is_repetitive_reply,
     contextual_fallback,
     parse_reply,
+    parse_memory_extraction,
     available_models,
 )
 
@@ -835,16 +837,62 @@ class ParseReplyTests(unittest.TestCase):
             "I'd love to play with you, but I don't have a PlayStation console.",
         )
 
-    def test_contextual_fallback_answers_physical_request_without_retry_text(self):
-        response = contextual_fallback(
-            "like i need you to get top of on me",
-            [],
-            "en",
-        )
+    def test_contextual_fallback_answers_flirtation_without_ai_disclaimer(self):
+        for message in (
+            "Bro, I wanna eat you out.",
+            "Okay, but I'll do it anyways.",
+        ):
+            with self.subTest(message=message):
+                response = contextual_fallback(message, [], "en")
+                self.assertIn("bold offer", response)
+                self.assertNotIn("I'm an AI", response)
+                self.assertNotIn("physical body", response)
+                self.assertNotIn("physically interact", response)
+
+    def test_flirtatious_ai_disclaimer_is_rejected_and_retried(self):
+        original = history.copy()
+        self.addCleanup(lambda: (history.clear(), history.extend(original)))
+        history.clear()
+        replies = iter((
+            "I'm an AI, so I don't have a physical body.",
+            "Oh, that's bold, baby. Try charming me instead.",
+        ))
+
+        with patch(
+            "app.groq.chat.completions.create",
+            side_effect=lambda **_: {
+                "message": {"content": next(replies)},
+            },
+        ) as chat:
+            response = app.test_client().post(
+                "/chat",
+                json={
+                    "message": "Bro, I wanna eat you out.",
+                    "language": "en",
+                    "personalityMode": "casual",
+                },
+            )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(chat.call_count, 2)
         self.assertEqual(
-            response,
-            "I'm an AI, so I can't do anything physical, but I can keep the moment warm, romantic, and playful.",
+            response.json["reply"],
+            "Oh, that's bold, baby. Try charming me instead.",
         )
+        self.assertNotIn("I'm an AI", response.json["reply"])
+
+    def test_flirtation_prompt_preserves_personality_and_avoids_disclaimers(self):
+        casual = " ".join(CASUAL_PERSONALITY_PROMPT.lower().split())
+        yandere = " ".join(YANDERE_PERSONALITY_PROMPT.lower().split())
+        common = " ".join(SYSTEM_PROMPT.lower().split())
+
+        self.assertIn("playful communication", common)
+        self.assertIn("do not automatically use ai disclaimers", common)
+        self.assertIn("do not claim real-world physical experiences", common)
+        self.assertIn("redirect naturally", common)
+        self.assertIn("flirt and tease occasionally", casual)
+        self.assertIn("more confident", yandere)
+        self.assertIn("flirtatious", yandere)
 
     def test_contextual_fallback_answers_interests_questions_directly(self):
         response = contextual_fallback(
@@ -1648,6 +1696,136 @@ class ParseReplyTests(unittest.TestCase):
         self.assertIn("match the emotional intensity to the conversation", prompt)
         self.assertIn("casual greetings", prompt)
         self.assertIn("do not say \"i'm always here for you\"", prompt)
+
+    def test_practical_requests_keep_mila_in_companion_mode(self):
+        prompt = build_chat_messages("en", "casual")[0]["content"].lower()
+        mature_prompt = build_chat_messages(
+            "en",
+            "casual",
+            mature_mode=True,
+        )[0]["content"].lower()
+
+        self.assertIn("not a general-purpose ai assistant", prompt)
+        self.assertIn("playfully refuse or tease", prompt)
+        self.assertIn("offer emotional company", prompt)
+        self.assertIn("do not automatically offer python scripts", prompt)
+        self.assertIn("generic ai disclaimers", prompt)
+        self.assertIn("explicitly asks for serious assistance", prompt)
+        self.assertNotIn("mature mode is on", prompt)
+        self.assertIn("mature mode is on", mature_prompt)
+        self.assertIn("do not automatically offer python scripts", mature_prompt)
+
+    def test_saved_memories_are_limited_and_added_to_system_context(self):
+        memories = [
+            {
+                "category": "preference",
+                "memory_key": f"item_{index}",
+                "memory_value": f"value {index}",
+            }
+            for index in range(21)
+        ]
+
+        with patch("app.get_memories", return_value=memories):
+            prompt = build_chat_messages("en", "casual")[0]["content"]
+
+        self.assertIn("Saved personal memories about the user", prompt)
+        self.assertIn("preference/item_0: value 0", prompt)
+        self.assertIn("preference/item_19: value 19", prompt)
+        self.assertNotIn("preference/item_20: value 20", prompt)
+        self.assertIn("Ask a natural getting-to-know-you question", prompt)
+
+    def test_memory_extraction_saves_explicit_fact_and_updates_existing_key(self):
+        response = {
+            "message": {
+                "content": (
+                    '{"memories":[{"category":"preference","key":"favorite_color",'
+                    '"value":"blue"}]}'
+                ),
+            },
+        }
+
+        with patch("app.get_memories", return_value=[]):
+            with patch("app.groq.chat.completions.create", return_value=response):
+                with patch("app.save_memory") as save:
+                    extract_and_save_memories("My favorite color is blue.")
+
+        save.assert_called_once_with(
+            "preference",
+            "favorite_color",
+            "blue",
+        )
+
+    def test_chat_automatically_runs_memory_extraction(self):
+        response = {
+            "message": {
+                "content": '{"emotion":"neutral","reply":"Blue is a lovely choice."}',
+            },
+        }
+
+        with patch("app.groq.chat.completions.create", return_value=response):
+            with patch("app.extract_and_save_memories") as extract:
+                chat_response = app.test_client().post(
+                    "/chat",
+                    json={
+                        "message": "My favorite color is blue.",
+                        "language": "en",
+                    },
+                )
+
+        self.assertEqual(chat_response.status_code, 200)
+        extract.assert_called_once_with(
+            "My favorite color is blue.",
+            False,
+        )
+
+    def test_invalid_memory_extraction_is_rejected(self):
+        invalid_payloads = (
+            "not json",
+            '{"memories": "blue"}',
+            '{"memories":[{"category":"preference","key":"favorite_color"}]}',
+            '{"memories":[{"category":"secret","key":"password","value":"1234"}]}',
+            '{"memories":[{"category":"preference","key":"api_key","value":"abc"}]}',
+            '{"memories":[{"category":"preference","key":"favorite_color","value":"password: abc"}]}',
+        )
+
+        for payload in invalid_payloads:
+            with self.subTest(payload=payload):
+                self.assertEqual(parse_memory_extraction(payload), [])
+
+    def test_roleplay_content_is_not_extracted_as_personal_memory(self):
+        with patch("app.groq.chat.completions.create") as chat:
+            extract_and_save_memories(
+                "My favorite color is blue, but in this story I am a knight.",
+                role_play_mode=True,
+            )
+
+        chat.assert_not_called()
+
+    def test_tentative_statements_are_not_extracted_as_personal_memory(self):
+        with patch("app.groq.chat.completions.create") as chat:
+            extract_and_save_memories("Maybe I like being your favorite.")
+
+        chat.assert_not_called()
+
+    def test_memory_routes_can_inspect_and_delete_memories(self):
+        memories = [{
+            "category": "identity",
+            "memory_key": "nickname",
+            "memory_value": "Alex",
+        }]
+
+        with patch("app.get_memories", return_value=memories):
+            response = app.test_client().get("/memories")
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["memories"], memories)
+
+        with patch("app.delete_memory", return_value=True) as delete:
+            deleted = app.test_client().delete("/memories/identity/nickname")
+
+        self.assertEqual(deleted.status_code, 200)
+        self.assertTrue(deleted.json["ok"])
+        delete.assert_called_once_with("identity", "nickname")
 
     def test_shy_compliment_reactions_are_plain_text(self):
         prompt = SYSTEM_PROMPT.lower()
