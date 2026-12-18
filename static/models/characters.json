@@ -1,5 +1,5 @@
 {
-  "activeCharacterId": "character-1",
+  "activeCharacterId": "7667029464206216702",
   "characters": [
     {
       "id": "character-1",
@@ -7,13 +7,29 @@
       "filename": "22NU4HV7TY56UFI00Y1XTKRLE.vrm",
       "path": "/static/models/22NU4HV7TY56UFI00Y1XTKRLE.vrm",
       "format": "VRM",
-      "active": true
+      "active": false
     },
     {
       "id": "mila",
       "displayName": "aura",
       "filename": "character.vrm",
       "path": "/static/models/character.vrm",
+      "format": "VRM",
+      "active": false
+    },
+    {
+      "id": "7667029464206216702",
+      "displayName": "7667029464206216702",
+      "filename": "7667029464206216702.vrm",
+      "path": "/static/models/7667029464206216702.vrm",
+      "format": "VRM",
+      "active": true
+    },
+    {
+      "id": "furina-new-look",
+      "displayName": "furina-new-look",
+      "filename": "furina-new-look.vrm",
+      "path": "/static/models/furina-new-look.vrm",
       "format": "VRM",
       "active": false
     }
